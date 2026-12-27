@@ -26,7 +26,7 @@ Built for the PICO Space Program, Track A (native Kotlin).
 - Coordinates: plane anchors are in tracking space; the scene parents everything under a `tracking` entity aligned with tracking origin. Tap hits convert view-local → tracking via `convertPosition` + `convertPositionFrom`.
 
 ## Verification
-- `./gradlew testDebugUnitTest assembleDebug` (80 tests, incl. infra inference, infra reducer, the assistant's guided survey; room builder fixture (glass walls, niches, curves, trims), re-localisation/parking, geometry, layout, collisions, services, auto-fill, install planner, reducer, persistence, sound cues; `EmulatorRoomReplayTest` replays the real emulator room geometry).
+- `./gradlew testDebugUnitTest assembleDebug` (82 tests, incl. infra inference, infra reducer, the assistant's guided survey; room builder fixture (glass walls, niches, curves, trims), re-localisation/parking, geometry, layout, collisions, services, auto-fill, install planner, reducer, persistence, sound cues; `EmulatorRoomReplayTest` replays the real emulator room geometry).
 - `tools/demo-flow.sh [out-dir]` clears the saved layout, then drives Scan → Design → services → Install on the emulator and saves screenshots (assumes permission already granted and the default head pose).
 - Screen recording: `pico-cli capture record -d emulator-5554 -o <file>.mp4 -t <s>` (ADB screenrecord; captures the full scene).
 - Debug surface dump: `SURF …` lines at Log.d in `PlumbViewModel` (debug level is filtered on the emulator image; switch to Log.i temporarily).

@@ -87,7 +87,12 @@ object Assistant {
      * Lets the survey react to things done by pointing rather than talking: picking a wall moves
      * on to the fittings, marking a fitting is acknowledged. Called after every non-speech event.
      */
-    fun observe(before: PlumbUiState, after: PlumbUiState): PlumbUiState {
+    fun observe(before: PlumbUiState, input: PlumbUiState): PlumbUiState {
+        // A whole-wall question only stands while the user stays on that wall and mode.
+        val after = input.assistant.pendingWallClear
+            ?.takeIf { input.selectedWallId != before.selectedWallId || input.mode != before.mode }
+            ?.let { p -> input.copy(assistant = input.assistant.copy(pendingWallClear = null, suggestions = p.resume)) }
+            ?: input
         val a = after.assistant
         return when (a.step) {
             SurveyStep.PICK_WALL ->
@@ -208,7 +213,7 @@ object Assistant {
             t.matches(HELP) -> s.reply(HELP_TEXT)
             t.matches(Regex("""^(?:undo note|remove (?:the )?(?:last )?note|take back (?:the|that) note|forget (?:that|the) note)$""")) -> runAndSay(PlumbEvent.RemoveLastNote)
             t.matches(Regex("""^(?:undo|undo that|remove (?:the )?last(?: fitting)?)$""")) ->
-                runAndSay(if (s.lastAddWasNote && s.claims.isNotEmpty()) PlumbEvent.RemoveLastNote else PlumbEvent.RemoveLastFixture)
+                runAndSay(if (s.infraHistory.lastOrNull()?.let { id -> s.claims.any { it.id == id } } == true) PlumbEvent.RemoveLastNote else PlumbEvent.RemoveLastFixture)
             t.matches(Regex("""^(?:hide|stop showing) (?:the )?guess(?:es)?$""")) -> run(PlumbEvent.ShowGuesses(false)).reply("Guesses hidden.")
             t.matches(Regex("""^show (?:the )?guess(?:es)?$""")) -> run(PlumbEvent.ShowGuesses(true)).reply(zoneSummary(s.zones, s.selectedWallId))
             t.matches(Regex("""^(?:use )?(?:uk|british|bs 7671)(?: rules)?$""")) -> runAndSay(PlumbEvent.SetZoneRules(ZoneRules.BS_7671.id))

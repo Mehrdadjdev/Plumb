@@ -96,5 +96,8 @@ works by voice, by typing or by tapping.
   available to the app, so automatic detection would need an on-device SpatialML model (not built).
 - Voice is unverified: the emulator has no speech services, and no headset was tested.
 - The assistant understands English phrases only.
+- Fittings follow a re-scanned wall by size, like cabinets do. In a room with two walls of the same
+  size, if one is missing after a re-scan, its fittings can land on the other one. Check the
+  fittings after a re-scan.
 - Reading house documents (plans, PDFs) and placing them on the walls is not built yet.
 - Real-device behaviour of the overlays (tint strength in passthrough, occlusion) is unverified.

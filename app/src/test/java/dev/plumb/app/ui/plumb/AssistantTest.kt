@@ -157,6 +157,25 @@ class AssistantTest {
     }
 
     @Test
+    fun undoWalksBackNotesAndFittingsInTheOrderTheyWereAdded() {
+        val review = inReview()
+        val twoNotes = review.say("no pipes in this wall", "yes", "no cables in this wall", "yes")
+        assertEquals(2, twoNotes.claims.size)
+        val back = twoNotes.say("undo", "undo")
+        assertEquals("both notes go before any fitting", 0, back.claims.size)
+        assertEquals(review.fixtures, back.fixtures)
+    }
+
+    @Test
+    fun aPendingWallQuestionIsDroppedWhenTheUserPointsElsewhere() {
+        val asked = inReview().say("no pipes in this wall")
+        assertTrue(asked.assistant.pendingWallClear != null)
+        val moved = asked.then(PlumbEvent.SetMode(Mode.INSTALL))
+        assertNull(moved.assistant.pendingWallClear)
+        assertEquals(0, moved.say("yes").claims.size)
+    }
+
+    @Test
     fun everyEventIsReachableByVoiceOrExcludedOnPurpose() {
         fun phrase(e: PlumbEvent): String? = when (e) {
             is PlumbEvent.SetMode -> "design"

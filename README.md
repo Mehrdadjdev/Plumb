@@ -87,7 +87,7 @@ but tapping walls with injected eye-hand input in the emulator is unverified.
 - Infrastructure: SDK-free `domain/infra` (fittings, zone rules, inference) and a rule-based
   assistant reducer (`ui/plumb/Assistant.kt`); speech through Android `SpeechRecognizer` /
   `TextToSpeech` only, no network code.
-- Verification: 80 unit tests (including replays of the emulator room's real planes + mesh and of the re-localisation bug), the PICO app validator, accessibility project/runtime
+- Verification: 82 unit tests (including replays of the emulator room's real planes + mesh and of the re-localisation bug), the PICO app validator, accessibility project/runtime
   audits, and `tools/demo-flow.sh`, which drives the whole flow on the emulator with
   PICO CLI and saves screenshots.
 

@@ -71,8 +71,8 @@ data class PlumbUiState(
     /** The user's own "nothing runs here" knowledge. */
     val claims: List<ClearClaim> = emptyList(),
     val parkedClaims: List<ClearClaim> = emptyList(),
-    /** Whether the latest fitting-or-note change added a note, so "undo" takes back the right one. Not saved. */
-    val lastAddWasNote: Boolean = false,
+    /** Ids of fittings and notes in the order they were added, so "undo" takes back the latest. Not saved. */
+    val infraHistory: List<String> = emptyList(),
     /** Where pipes and cables probably run, guessed from [fixtures] minus [claims]. Derived. */
     val zones: List<InferredZone> = emptyList(),
     val zoneRules: ZoneRules = ZoneRules.DIN_18015_3,
