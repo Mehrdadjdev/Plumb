@@ -12,13 +12,18 @@ drill points and numbered steps exactly where the work happens.
 
 | Mode | On the wall | In the windows |
 |---|---|---|
-| **Scan** | Every detected wall outlined; doors/windows highlighted as keep-clear | Live top-down floor plan; room stats |
+| **Scan** | Every detected wall outlined; doors/windows highlighted as keep-clear. Rounded corners drawn as curved runs, built-in shelf niches with their boards, full-height window walls | Live top-down floor plan; room stats (curved runs, glass walls, niches, shelves) |
 | **Design** | Tap a wall to place units. They snap to a 1 cm grid and standard heights, slide flush against neighbours, and turn red when they block a door/window, overlap, leave the wall or **run into real furniture** | Catalog, nudge/raise/delete, dimension label, bill of materials with totals |
 | **Hidden services** | Trace a water pipe or power cable in the wall with two taps; a keep-out band shows the 10 cm drilling clearance | Any fixing hole inside the band is flagged in Design and Install |
 | **Auto-fill** | One tap lays out base and wall cabinets on the selected wall, skipping openings, furniture and traced services. If a cable runs along the fixing line, the wall row moves up or down to clear it | Message says how many fit, the run length and any height change |
 | **Install** | Green laser level lines, pulsing red drill marks (amber frame = too close to a pipe/cable), ghosted units | Numbered steps with "Mark step done" |
 
-The layout is saved on the device and restored on the same walls at the next launch.
+The layout is saved on the device and restored on the same walls at the next launch. If tracking
+re-localises and a wall comes back under a new id, its items move to the matching wall (same size);
+until then they wait, saved, instead of floating where the wall used to be.
+
+The two windows open in front of you. A small **Bring panels here** chip stays low in your view and
+calls them back after you turn or walk away; **Follow me** keeps them in view all the time.
 
 ## Run it
 
@@ -57,14 +62,16 @@ but tapping walls with injected eye-hand input in the emulator is unverified.
 ## How it's built
 
 - Native Kotlin, PICO Spatial SDK 6.3.4, SpatialUI in `PicoTheme` (no Material), Mixed Stage.
-- Room understanding: `PlaneTrackingManager` semantic planes (permission
-  `com.picovr.permission.SPATIAL_DATA`). Each plane becomes a level wall frame; the
-  normal is the plane's zero-extent axis, flipped toward the room interior.
+- Room understanding: `PlaneTrackingManager` semantic planes plus the `MeshTrackingManager`
+  environment mesh (permission `com.picovr.permission.SPATIAL_DATA`). Planes give the flat walls;
+  the mesh trims them at rounded corners, traces the curved runs, and turns window meshes (or a
+  curtain with only a sill behind it) into glass walls. Recess planes are grouped into niches
+  with their shelf boards. Anchors are reconciled with `loadAllAnchors()` so stale ones vanish.
 - Taps: `detectSpatialTapGesture` on per-wall colliders, converted from view space to
   tracking space; hits land within the collider's 2 cm half-thickness of the real wall.
 - Architecture: SDK-free domain (`geom`, `room`, `layout`, `install`, `model`) with
   unit tests; a pure reducer for all UI rules; one scene class that owns every Entity.
-- Verification: 33 unit tests (including a replay of the emulator room's real geometry), the PICO app validator, accessibility project/runtime
+- Verification: 48 unit tests (including replays of the emulator room's real planes + mesh and of the re-localisation bug), the PICO app validator, accessibility project/runtime
   audits, and `tools/demo-flow.sh`, which drives the whole flow on the emulator with
   PICO CLI and saves screenshots.
 

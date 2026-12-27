@@ -11,6 +11,17 @@ Status: emulator only; no real-device FPS measured yet (run `pico-app-performanc
 - Scene rebuilds happen on state change; room updates are debounced 400 ms.
 - 2D: control panel 600×760 dp and plan panel 520×760 dp at scale 1.25, dimension label 300×96 dp.
 
+## Scan refinement load (added Dec 27)
+- Mesh tracking (`MeshTrackingManager`) runs next to plane tracking. Only WALL / WINDOW / DOOR mesh
+  chunks are kept (majority semantic); on the emulator apartment that is a few hundred KB of vertices.
+- Room rebuild (`RoomBuilder`: facets, trims, curves, glass walls, niches) runs on `Dispatchers.Default`
+  after the 400 ms debounce, never on the frame loop. Unit-test replay of the full apartment: well under 1 s on a laptop.
+- Anchor resync with `loadAllAnchors()` after each update burst (1.2 s debounce) and every 15 s.
+- Extra entities: per niche side / shelf ~3, per curve one strip mesh + 2 edges per segment (≈ 20).
+  Emulator apartment after the change: 13 walls, 4 openings, 2 curves, 2 niches, 4 shelves.
+- Per-room-rebuild resources (wall colliders, curve meshes) are released on each rebuild.
+- Panels: two camera-anchor entities (panel dock, recall chip) and one 320×96 dp chip panel. No per-frame work.
+
 ## Budget for follow-up increments
 - Keep Entities < 400 and draw calls proportional; reuse the shared box mesh and materials.
 - No per-frame Compose state writes; animation goes frame loop → ECS transforms.

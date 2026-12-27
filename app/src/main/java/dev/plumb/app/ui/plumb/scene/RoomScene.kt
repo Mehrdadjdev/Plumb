@@ -8,6 +8,7 @@ import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.Material
+import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
 import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
@@ -27,10 +28,13 @@ import dev.plumb.app.domain.layout.Finish
 import dev.plumb.app.domain.layout.LayoutEngine
 import dev.plumb.app.domain.layout.Mount
 import dev.plumb.app.domain.layout.PlacedUnit
+import dev.plumb.app.domain.model.CurvedWall
 import dev.plumb.app.domain.model.RoomModel
+import dev.plumb.app.domain.model.SurfaceKind
 import dev.plumb.app.domain.model.Surface
 import dev.plumb.app.ui.plumb.Mode
 import dev.plumb.app.ui.plumb.PlumbUiState
+import kotlin.math.abs
 import kotlin.math.sin
 
 /**
@@ -40,6 +44,8 @@ import kotlin.math.sin
  */
 internal class RoomScene : AutoCloseable {
     private val resources = mutableListOf<Resource>()
+    /** Resources of the current room overlay only; released whenever the room is rebuilt. */
+    private val roomResources = mutableListOf<Resource>()
     private var closed = false
 
     val root = Entity().apply { setName("Plumb_Root") }
@@ -66,6 +72,11 @@ internal class RoomScene : AutoCloseable {
     private lateinit var edge: UnlitMaterial
     private lateinit var openingTint: UnlitMaterial
     private lateinit var openingEdge: UnlitMaterial
+    private lateinit var nicheTint: UnlitMaterial
+    private lateinit var shelfTint: UnlitMaterial
+    private lateinit var shelfEdge: UnlitMaterial
+    private lateinit var curveTint: UnlitMaterial
+    private lateinit var curveEdge: UnlitMaterial
     private lateinit var oak: PhysicallyBasedMaterial
     private lateinit var white: PhysicallyBasedMaterial
     private lateinit var graphite: PhysicallyBasedMaterial
@@ -109,6 +120,11 @@ internal class RoomScene : AutoCloseable {
         edge = unlit(Color4(0.3f, 0.85f, 1f, 1f))
         openingTint = unlit(Color4(1f, 0.65f, 0.1f, 1f), 0.25f)
         openingEdge = unlit(Color4(1f, 0.7f, 0.15f, 1f))
+        nicheTint = unlit(Color4(0.35f, 0.8f, 1f, 1f), 0.03f)
+        shelfTint = unlit(Color4(0.75f, 0.55f, 1f, 1f), 0.3f)
+        shelfEdge = unlit(Color4(0.8f, 0.6f, 1f, 1f))
+        curveTint = unlit(Color4(0.35f, 0.8f, 1f, 1f), 0.1f)
+        curveEdge = unlit(Color4(0.3f, 0.85f, 1f, 1f))
         oak = pbr(Color4(0.72f, 0.55f, 0.38f, 1f), 0.6f)
         white = pbr(Color4(0.93f, 0.93f, 0.91f, 1f), 0.45f)
         graphite = pbr(Color4(0.25f, 0.27f, 0.3f, 1f), 0.5f)
@@ -186,16 +202,21 @@ internal class RoomScene : AutoCloseable {
 
     private fun rebuildRoom(room: RoomModel) {
         clear(roomLayer)
+        roomResources.asReversed().forEach { it.close() }
+        roomResources.clear()
         wallByEntity.clear()
         wallHighlights.clear()
         room.walls.forEachIndexed { i, w ->
-            val node = framed(roomLayer, "Wall_$i", w.center, w.right, w.up, w.normal)
-            node.components.set(CollisionComponent(listOf(own(ShapeResource.createBox(Vector3(w.width, w.height, 0.04f)))), physics))
+            // Only the flat, usable part: the mesh may show a rounded corner at either end.
+            val c = w.center + w.right * ((w.usableStart + w.usableEnd) / 2f)
+            val uw = w.usableWidth
+            val node = framed(roomLayer, "Wall_$i", c, w.right, w.up, w.normal)
+            node.components.set(CollisionComponent(listOf(ownRoom(ShapeResource.createBox(Vector3(uw, w.height, 0.04f)))), physics))
             node.components.set(InteractableComponent())
-            box(node, "WallTint_$i", Vector3(w.width, w.height, 0.002f), Vector3(0f, 0f, 0.004f), wallTint)
-            val hl = box(node, "WallSelected_$i", Vector3(w.width, w.height, 0.002f), Vector3(0f, 0f, 0.006f), wallSelectedTint)
+            box(node, "WallTint_$i", Vector3(uw, w.height, 0.002f), Vector3(0f, 0f, 0.004f), wallTint)
+            val hl = box(node, "WallSelected_$i", Vector3(uw, w.height, 0.002f), Vector3(0f, 0f, 0.006f), wallSelectedTint)
             hl.enabled = false
-            outline(node, w.width, w.height, edge, 0.006f)
+            outline(node, uw, w.height, edge, 0.006f)
             wallByEntity[node] = w.id
             wallHighlights[w.id] = hl
         }
@@ -203,6 +224,54 @@ internal class RoomScene : AutoCloseable {
             val node = framed(roomLayer, "Opening_$i", o.center, o.right, o.up, o.normal)
             box(node, "OpeningTint_$i", Vector3(o.width, o.height, 0.002f), Vector3(0f, 0f, 0.01f), openingTint)
             outline(node, o.width, o.height, openingEdge, 0.008f)
+        }
+        // Recess sides and headers: shown, but not tappable (nothing mounts on them).
+        room.surfaces.filter { it.kind == SurfaceKind.NICHE_SIDE && abs(it.normal.y) < 0.5f }.forEachIndexed { i, sd ->
+            val node = framed(roomLayer, "NicheSide_$i", sd.center, sd.right, sd.up, sd.normal)
+            box(node, "NicheSideTint_$i", Vector3(sd.width, sd.height, 0.002f), Vector3(0f, 0f, 0.004f), nicheTint)
+            outline(node, sd.width, sd.height, edge, 0.004f)
+        }
+        room.shelves.forEachIndexed { i, sh ->
+            val node = framed(roomLayer, "Shelf_$i", sh.center, sh.right, sh.up, sh.normal)
+            box(node, "ShelfTint_$i", Vector3(sh.width, sh.height, 0.002f), Vector3(0f, 0f, 0.006f), shelfTint)
+            outline(node, sh.width, sh.height, shelfEdge, 0.008f)
+        }
+        room.curves.forEachIndexed { i, c -> drawCurve(i, c) }
+    }
+
+    /** A curved run as one translucent strip (both faces) plus top and bottom edge lines. */
+    private fun drawCurve(i: Int, c: CurvedWall) {
+        val pts = c.points
+        if (pts.size < 2) return
+        val positions = ArrayList<Vector3>()
+        val normals = ArrayList<Vector3>()
+        pts.forEachIndexed { k, p ->
+            val prev = pts[(k - 1).coerceAtLeast(0)]; val next = pts[(k + 1).coerceAtMost(pts.size - 1)]
+            val t = Vec3(next.x - prev.x, 0f, next.z - prev.z).normalized()
+            val n = Vec3(-t.z, 0f, t.x)
+            positions += Vector3(p.x, c.bottomY, p.z); positions += Vector3(p.x, c.topY, p.z)
+            normals += Vector3(n.x, 0f, n.z); normals += Vector3(n.x, 0f, n.z)
+        }
+        val indices = ArrayList<Int>()
+        for (k in 0 until pts.size - 1) {
+            val b0 = 2 * k; val t0 = b0 + 1; val b1 = b0 + 2; val t1 = b0 + 3
+            indices += listOf(b0, b1, t1, b0, t1, t0)   // one face
+            indices += listOf(b0, t1, b1, b0, t0, t1)   // and the other
+        }
+        val mesh = runCatching { ownRoom(MeshResource.createWithMeshModel(MeshModel(positions, indices, normals), name = "plumb_curve_${c.id.hashCode()}")) }.getOrNull() ?: return
+        val strip = Entity().apply { setName("Curve_$i") }
+        roomLayer.addChild(strip)
+        strip.components.set(ModelComponent(mesh, curveTint))
+        pts.zipWithNext().forEachIndexed { k, (a, b) ->
+            val dir = Vec3(b.x - a.x, 0f, b.z - a.z)
+            val len = dir.length()
+            if (len < 0.005f) return@forEachIndexed
+            val r = dir.normalized()
+            val n = Vec3(-r.z, 0f, r.x)
+            listOf(c.bottomY, c.topY).forEachIndexed { e, y ->
+                val node = framed(roomLayer, "CurveEdge_${i}_${k}_$e", Vec3((a.x + b.x) / 2f, y, (a.z + b.z) / 2f), r, Vec3.UP, n)
+                box(node, "CurveEdgeBar_${i}_${k}_$e", Vector3(len, 0.008f, 0.008f), Vector3(0f, 0f, 0f), curveEdge)
+            }
         }
     }
 
@@ -372,6 +441,8 @@ internal class RoomScene : AutoCloseable {
         closed = true
         wallByEntity.clear(); unitByEntity.clear(); wallHighlights.clear(); pulsing.clear(); pulsingAlongWall.clear()
         if (root.valid) root.destroy()
+        roomResources.asReversed().forEach { it.close() }
+        roomResources.clear()
         resources.asReversed().forEach { it.close() }
         resources.clear()
     }
@@ -430,6 +501,12 @@ internal class RoomScene : AutoCloseable {
         setBaseColor(c)
         setRoughness(roughness)
         setMetallic(0f)
+    }
+
+    private fun <T : Resource> ownRoom(resource: T): T {
+        roomResources.add(resource)
+        resource.toGlobal()
+        return resource
     }
 
     private fun <T : Resource> own(resource: T): T {

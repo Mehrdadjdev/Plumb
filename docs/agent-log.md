@@ -72,3 +72,20 @@ through Scan → Design → services → Install and saves numbered screenshots.
 
 Product name, account and portal registration, the GitHub repository, reading the
 official rules, real-headset testing and the final video edit.
+
+## Dec 27 — scanning and panel fixes
+
+- **Wall in the middle of the room**: after tracking re-localised, every plane got a new id
+  in a new frame. The reducer "pinned" walls that had items on them, so the old wall stayed
+  at its old-frame position. Fix: no pinning; anchors resynced from the platform snapshot;
+  items re-attached to the wall of the same size or parked until it returns. Regression test
+  replays the real saved layout. Not reproduced live (the repro was lost on relaunch).
+  Lost data: pipes S3–S7 and cabinets U31–U37 from that session were dropped by a relaunch
+  of a diagnostic build before the fix; they survive only in the test fixture.
+- **Curved walls**: environment mesh added. Walls are trimmed where the mesh bends away and
+  the bend is drawn as a curved run (radii 0.5 m and 0.67 m on the emulator).
+- **Shelf niches**: recess planes grouped into niches with their shelf boards (3 + 1).
+- **Window wall**: window mesh / curtain-with-sill becomes a full-height glass wall.
+- **Panels behind you**: panels now dock in front of you at launch, with a head-locked
+  "Bring panels here" chip and a "Follow me" switch. Verified on the emulator by turning
+  the camera 90° and pressing the chip (screenshots in `research/plumb/scan/`).

@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
@@ -44,8 +45,16 @@ internal fun ControlPanel(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit, on
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Plumb", style = type.titleLarge, color = colors.labelPrimary)
-        Text("Plan, mark and install on your real walls.", style = type.bodySmall, color = colors.labelSecondary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Plumb", style = type.titleLarge, color = colors.labelPrimary)
+                Text("Plan, mark and install on your real walls.", style = type.bodySmall, color = colors.labelSecondary)
+            }
+            // On: the panels stay in view as you turn. Off: pinned in the room, recalled with the chip.
+            ToggleButton(checked = state.panelsFollow, onCheckedChange = { onEvent(PlumbEvent.SetPanelsFollow(it)) }) {
+                Text(if (state.panelsFollow) "Follow me: on" else "Follow me: off")
+            }
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Mode.entries.forEach { m ->
                 ToggleButton(
@@ -82,6 +91,10 @@ private fun ScanSection(state: PlumbUiState, onRequestPermission: () -> Unit) {
     Stat("Walls", room.walls.size.toString())
     Stat("Doors · Windows", "${room.count(SurfaceKind.DOOR)} · ${room.count(SurfaceKind.WINDOW)}")
     Stat("Furniture surfaces", room.count(SurfaceKind.FURNITURE).toString())
+    Stat("Curved runs · Glass walls", "${room.curves.size} · ${room.walls.count { it.id.startsWith("glass-wall:") }}")
+    Stat("Niches · Shelves", "${room.niches.size} · ${room.niches.sumOf { it.shelfYs.size }}")
+    val waiting = state.parkedUnits.size + state.parkedServices.size
+    if (waiting > 0) Stat("Waiting for their wall", waiting.toString())
     state.selectedWall?.let { w ->
         Stat("Selected wall", "${cm(w.width)} × ${cm(w.height)} cm")
         Stat("Openings kept clear", room.openingsOn(w).size.toString())

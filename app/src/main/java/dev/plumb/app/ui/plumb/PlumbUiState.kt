@@ -56,6 +56,10 @@ data class PlumbUiState(
     val parkedServices: List<HiddenService> = emptyList(),
     /** Sizes of the walls items refer to, so they can find the wall again under a new id. */
     val wallSignatures: Map<String, WallSignature> = emptyMap(),
+    /** Panels ride along with the head instead of staying where they were docked. */
+    val panelsFollow: Boolean = false,
+    /** Bumped by "Bring panels here"; the scene re-centres the panels on each change. */
+    val panelRecall: Int = 0,
 ) {
     val selectedWall get() = room.surface(selectedWallId)
     val selectedItem get() = catalog.firstOrNull { it.id == selectedItemId }
@@ -86,6 +90,8 @@ sealed interface PlumbEvent {
     data object AutoFillWall : PlumbEvent
     /** Puts a saved layout back on the walls that are still detected. */
     data class RestoreLayout(val layout: SavedLayout) : PlumbEvent
+    data class SetPanelsFollow(val follow: Boolean) : PlumbEvent
+    data object BringPanels : PlumbEvent
     data class GoToStep(val index: Int) : PlumbEvent
     data object CompleteStep : PlumbEvent
     data object ResetSteps : PlumbEvent
@@ -137,6 +143,13 @@ fun reduce(state: PlumbUiState, event: PlumbEvent): PlumbUiState = when (event) 
     is PlumbEvent.RestoreLayout -> restore(state, event.layout)
 
     PlumbEvent.AutoFillWall -> autoFill(state)
+
+    is PlumbEvent.SetPanelsFollow -> state.copy(
+        panelsFollow = event.follow,
+        message = if (event.follow) "Panels now stay in view as you turn." else "Panels pinned here. Tap \"Bring panels here\" low in your view to call them back.",
+    )
+
+    PlumbEvent.BringPanels -> state.copy(panelRecall = state.panelRecall + 1)
 
     PlumbEvent.ClearServices -> derive(state.copy(services = emptyList(), parkedServices = emptyList(), pendingServiceStart = null, message = "Hidden services cleared."))
 
@@ -357,14 +370,30 @@ private fun scanMessage(room: RoomModel, selectedWallId: String?, status: ScanSt
         walls == 0 && status == ScanStatus.IDLE -> "Waiting for spatial data permission…"
         walls == 0 && status == ScanStatus.NEEDS_PERMISSION -> "Spatial data permission is needed to see your walls."
         walls == 0 -> "Looking for walls… look around slowly."
-        selectedWallId == null -> "Found $walls walls. Tap the wall you want to work on."
+        selectedWallId == null -> "Found $walls walls${roomExtras(room)}. Tap the wall you want to work on."
         else -> wallMessage(room, selectedWallId)
     }
+}
+
+private fun roomExtras(room: RoomModel): String {
+    val parts = listOfNotNull(
+        room.curves.size.takeIf { it > 0 }?.let { "$it curved" },
+        room.niches.size.takeIf { it > 0 }?.let { "$it niche${if (it > 1) "s" else ""}" },
+        room.walls.count { it.id.startsWith("glass-wall:") }.takeIf { it > 0 }?.let { "$it glass" },
+    )
+    return if (parts.isEmpty()) "" else " (${parts.joinToString(", ")})"
 }
 
 private fun wallMessage(room: RoomModel, wallId: String): String {
     val w = room.surface(wallId) ?: return ""
     val openings = room.openingsOn(w).size
     val extra = if (openings > 0) " · $openings opening${if (openings > 1) "s" else ""} kept clear" else ""
-    return "Wall ${InstallPlanner.cm(w.width)} × ${InstallPlanner.cm(w.height)} cm$extra. Switch to Design to add units."
+    room.nicheOn(wallId)?.let { n ->
+        val shelves = if (n.shelfYs.isEmpty()) "" else " · ${n.shelfYs.size} shelf board${if (n.shelfYs.size > 1) "s" else ""} at " +
+            n.shelfYs.joinToString(", ") { InstallPlanner.cm(it - room.floorY).toString() } + " cm"
+        return "Niche ${InstallPlanner.cm(n.width)} × ${InstallPlanner.cm(n.topY - n.bottomY)} cm, ${InstallPlanner.cm(n.depth)} cm deep$shelves."
+    }
+    val kind = if (w.id.startsWith("glass-wall:")) "Glass wall" else "Wall"
+    val trimmed = if (w.insetStart + w.insetEnd > 0f) " · rounded corner, ${InstallPlanner.cm(w.usableWidth)} cm flat" else ""
+    return "$kind ${InstallPlanner.cm(w.width)} × ${InstallPlanner.cm(w.height)} cm$trimmed$extra. Switch to Design to add units."
 }

@@ -19,6 +19,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import dev.plumb.app.domain.model.SurfaceKind
+import kotlin.math.abs
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
@@ -33,7 +36,7 @@ internal val PLAN_PANEL_WIDTH = 520.dp
 internal val PLAN_PANEL_HEIGHT = 760.dp
 
 /** Plan colours come from PicoTheme semantic roles so the plan matches the system palette. */
-private data class PlanColors(val wall: Color, val selected: Color, val opening: Color, val unit: Color, val conflict: Color)
+private data class PlanColors(val wall: Color, val selected: Color, val opening: Color, val unit: Color, val conflict: Color, val shelf: Color)
 
 /** Second window: live top-down plan of the scanned room plus the bill of materials. Stateless. */
 @Composable
@@ -48,8 +51,8 @@ internal fun PlanPanel(state: PlumbUiState) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Floor plan", style = type.titleLarge, color = colors.labelPrimary)
-        Text("Live from the scan · blue = selected wall · orange = keep clear", style = type.bodySmall, color = colors.labelSecondary)
-        val pc = PlanColors(colors.labelTertiary, colors.interaction, colors.alert, colors.passable, colors.error)
+        Text(planLegend(state), style = type.bodySmall, color = colors.labelSecondary)
+        val pc = PlanColors(colors.labelTertiary, colors.interaction, colors.alert, colors.passable, colors.error, colors.labelSecondary)
         Canvas(Modifier.fillMaxWidth().height(330.dp)) { drawPlan(state, pc) }
         Text("Bill of materials", style = type.titleMedium, color = colors.labelPrimary)
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -72,11 +75,23 @@ internal fun PlanPanel(state: PlumbUiState) {
     }
 }
 
+private fun planLegend(state: PlumbUiState): String {
+    val r = state.room
+    val extras = listOfNotNull(
+        r.curves.size.takeIf { it > 0 }?.let { "$it curved" },
+        r.niches.size.takeIf { it > 0 }?.let { n -> "$n niche${if (n > 1) "s" else ""}" + r.niches.sumOf { it.shelfYs.size }.let { if (it > 0) " ($it shelves)" else "" } },
+        r.walls.count { it.id.startsWith("glass-wall:") }.takeIf { it > 0 }?.let { "$it glass" },
+    )
+    val base = "Blue = selected wall · orange = windows and doors, kept clear"
+    return if (extras.isEmpty()) base else "$base · ${extras.joinToString(" · ")}"
+}
+
 private fun DrawScope.drawPlan(state: PlumbUiState, pc: PlanColors) {
     val room = state.room
     val walls = room.walls
     if (walls.isEmpty()) return
-    val pts = walls.flatMap { listOf(it.leftEnd(), it.rightEnd()) }
+    val sides = room.surfaces.filter { it.kind == SurfaceKind.NICHE_SIDE && abs(it.normal.y) < 0.5f }
+    val pts = walls.flatMap { listOf(it.leftEnd(), it.rightEnd()) } + room.curves.flatMap { it.points }
     val minX = pts.minOf { it.x }; val maxX = pts.maxOf { it.x }
     val minZ = pts.minOf { it.z }; val maxZ = pts.maxOf { it.z }
     val spanX = (maxX - minX).coerceAtLeast(0.5f); val spanZ = (maxZ - minZ).coerceAtLeast(0.5f)
@@ -87,6 +102,23 @@ private fun DrawScope.drawPlan(state: PlumbUiState, pc: PlanColors) {
     walls.forEach { w ->
         val c = if (w.id == state.selectedWallId) pc.selected else pc.wall
         drawLine(c, map(w.leftEnd()), map(w.rightEnd()), strokeWidth = if (w.id == state.selectedWallId) 9f else 5f, cap = StrokeCap.Round)
+    }
+    sides.forEach { sd ->
+        val a = sd.center - sd.right * (sd.width / 2f); val b = sd.center + sd.right * (sd.width / 2f)
+        drawLine(pc.wall, map(a), map(b), strokeWidth = 3f, cap = StrokeCap.Round)
+    }
+    room.curves.forEach { c ->
+        val path = Path().apply {
+            val first = map(c.points.first())
+            moveTo(first.x, first.y)
+            c.points.drop(1).forEach { p -> map(p).let { lineTo(it.x, it.y) } }
+        }
+        drawPath(path, pc.wall, style = Stroke(width = 5f, cap = StrokeCap.Round))
+    }
+    room.shelves.forEach { sh ->
+        // A shelf board seen from above: its long edge, drawn thin inside the recess.
+        val along = if (sh.width >= sh.height) sh.right * (sh.width / 2f) else sh.up * (sh.height / 2f)
+        drawLine(pc.shelf, map(sh.center - along), map(sh.center + along), strokeWidth = 3f, cap = StrokeCap.Round)
     }
     room.openings.forEach { o ->
         drawLine(pc.opening, map(o.leftEnd()), map(o.rightEnd()), strokeWidth = 9f, cap = StrokeCap.Round)

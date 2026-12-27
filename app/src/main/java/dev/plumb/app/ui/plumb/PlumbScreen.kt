@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pico.spatial.core.container.SpatialViewContent
 import com.pico.spatial.core.ecs.AccessibilityComponent
+import com.pico.spatial.core.ecs.AnchorComponent
+import com.pico.spatial.core.ecs.anchor.AnchorTarget
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.ViewCoordinateSpace
@@ -41,6 +43,9 @@ import dev.plumb.app.ui.plumb.components.LABEL_WIDTH
 import dev.plumb.app.ui.plumb.components.PLAN_PANEL_HEIGHT
 import dev.plumb.app.ui.plumb.components.PLAN_PANEL_WIDTH
 import dev.plumb.app.ui.plumb.components.PlanPanel
+import dev.plumb.app.ui.plumb.components.RECALL_CHIP_HEIGHT
+import dev.plumb.app.ui.plumb.components.RECALL_CHIP_WIDTH
+import dev.plumb.app.ui.plumb.components.RecallChip
 import dev.plumb.app.ui.plumb.scene.RoomScene
 import kotlinx.coroutines.isActive
 
@@ -49,6 +54,8 @@ private const val SPATIAL_DATA = "com.picovr.permission.SPATIAL_DATA"
 private const val CONTROL_ID = "plumb-control-panel"
 private const val PLAN_ID = "plumb-plan-panel"
 private const val LABEL_ID = "plumb-dimension-label"
+private const val CHIP_ID = "plumb-recall-chip"
+private const val CHIP_SCALE = 1.0f
 
 /** Stage-space window placement (floor origin, +Y up, user looking down -Z at launch). */
 private val CONTROL_POSITION = Vector3(0.62f, 1.45f, -1.55f)
@@ -58,6 +65,48 @@ private const val PLAN_YAW = 2f
 private const val PANEL_SCALE = 1.25f
 private const val LABEL_SCALE = 2.4f
 
+/**
+ * Puts the two windows in front of the user. They hang off a camera-anchored entity: in ONCE mode
+ * it snaps to the head once and then stays put in the room (pinned); in CONTINUOUS mode it rides
+ * along with the head (follow). Re-docking makes a fresh anchor, so "Bring panels here" works
+ * without reading the head pose (camera-anchored poses are not readable from the scene graph).
+ */
+private class PanelRig(private val content: SpatialViewContent, private val control: Entity, private val plan: Entity, chip: Entity) {
+    private var anchor: Entity? = null
+    private val chipAnchor = Entity().apply { setName("Plumb_RecallChipAnchor") }
+    private val chip = chip
+
+    init {
+        chipAnchor.components.set(AnchorComponent(AnchorTarget.createCameraTarget(), AnchorComponent.TrackingMode.CONTINUOUS))
+        content.addEntity(chipAnchor)
+        chip.setParent(chipAnchor)
+        chip.place(PanelDock.chip, CHIP_SCALE)
+    }
+
+    fun dock(follow: Boolean) {
+        val next = Entity().apply { setName("Plumb_PanelDock") }
+        val mode = if (follow) AnchorComponent.TrackingMode.CONTINUOUS else AnchorComponent.TrackingMode.ONCE
+        next.components.set(AnchorComponent(AnchorTarget.createCameraTarget(), mode))
+        content.addEntity(next)
+        control.setParent(next)
+        plan.setParent(next)
+        control.place(PanelDock.control, PANEL_SCALE)
+        plan.place(PanelDock.plan, PANEL_SCALE)
+        anchor?.let { if (it.valid) it.destroy() }
+        anchor = next
+        // While the panels follow, they are always in view and the chip is not needed.
+        chip.enabled = !follow
+    }
+}
+
+private fun Entity.place(pose: PanelPose, scale: Float) {
+    components.get<TransformComponent>()?.apply {
+        setPosition(Vector3(pose.position.x, pose.position.y, pose.position.z))
+        setEulerAngles(EulerAngles(pitch = 0f, yaw = pose.yawDeg, roll = 0f))
+        setScaleVector(Vector3(scale))
+    }
+}
+
 /** Plumb Stage content: room overlay, placed units, install markers and three windows. */
 @Composable
 fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.Factory)) {
@@ -66,6 +115,7 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
     var scene by remember { mutableStateOf<RoomScene?>(null) }
     var content by remember { mutableStateOf<SpatialViewContent?>(null) }
     var label by remember { mutableStateOf<Entity?>(null) }
+    var rig by remember { mutableStateOf<PanelRig?>(null) }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         Log.i(TAG, "spatial data permission granted=$granted")
@@ -99,6 +149,10 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
         }
     }
 
+    LaunchedEffect(rig, uiState.panelRecall, uiState.panelsFollow) {
+        rig?.dock(uiState.panelsFollow)
+    }
+
     LaunchedEffect(scene) {
         val s = scene ?: return@LaunchedEffect
         val start = withFrameNanos { it }
@@ -108,6 +162,7 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
     val controlSize = panelSize(CONTROL_PANEL_WIDTH, CONTROL_PANEL_HEIGHT)
     val planSize = panelSize(PLAN_PANEL_WIDTH, PLAN_PANEL_HEIGHT)
     val labelSize = panelSize(LABEL_WIDTH, LABEL_HEIGHT)
+    val chipSize = panelSize(RECALL_CHIP_WIDTH, RECALL_CHIP_HEIGHT)
 
     SpatialView(
         modifier = Modifier.pointerInput(Unit) {
@@ -141,6 +196,7 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
             }
             AttachmentPanel(id = PLAN_ID, size = planSize) { PicoTheme { PlanPanel(uiState) } }
             AttachmentPanel(id = LABEL_ID, size = labelSize) { PicoTheme { DimensionLabel(uiState) } }
+            AttachmentPanel(id = CHIP_ID, size = chipSize) { PicoTheme { RecallChip(onClick = { viewModel.onEvent(PlumbEvent.BringPanels) }) } }
         },
     ) { viewContent, attachments ->
         content = viewContent
@@ -180,6 +236,12 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
         }.onSuccess {
             scene = created
             Log.i(TAG, "SCENE_READY")
+            runCatching {
+                val chip = checkNotNull(attachments.entity(CHIP_ID)) { "Recall chip attachment missing" }
+                chip.components.set(AccessibilityComponent(label = "Bring panels here", value = "Moves the Plumb panels in front of you"))
+                viewContent.setAccessibilityActions(entity = chip, semanticId = "plumb.recall_chip") {}
+                rig = PanelRig(viewContent, control, plan, chip)
+            }.onFailure { Log.w(TAG, "panel docking unavailable; panels stay at their launch positions", it) }
         }.onFailure {
             Log.e(TAG, "Scene build failed", it)
             created.close()
