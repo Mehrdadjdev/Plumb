@@ -15,6 +15,7 @@ import dev.plumb.app.domain.model.SavedLayout
 import dev.plumb.app.data.room.PicoRoomScanRepository
 import dev.plumb.app.data.room.RoomScanRepository
 import dev.plumb.app.domain.model.RoomModel
+import dev.plumb.app.domain.geom.Vec3
 import dev.plumb.app.domain.room.RoomBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
@@ -41,13 +42,14 @@ class PlumbViewModel(
 ) : ViewModel() {
     /** Saved layout waiting for its walls to be detected; applied once. */
     private var pendingRestore: SavedLayout? = layouts.load()?.takeUnless { it.isEmpty }
+    private val launchPoint = MutableStateFlow<Vec3?>(null)
     private val _uiState = MutableStateFlow(PlumbUiState(catalog = catalog.items, selectedItemId = catalog.items.firstOrNull()?.id))
     val uiState: StateFlow<PlumbUiState> = _uiState.asStateFlow()
 
     init {
-        combine(roomScan.planes, roomScan.meshes) { planes, meshes -> planes to meshes }
+        combine(roomScan.planes, roomScan.meshes, launchPoint) { planes, meshes, at -> Triple(planes, meshes, at) }
             .debounce(ROOM_DEBOUNCE_MS)
-            .map { (planes, meshes) -> RoomBuilder.build(planes, meshes) }
+            .map { (planes, meshes, at) -> RoomBuilder.build(planes, meshes, listOfNotNull(at)) }
             .flowOn(Dispatchers.Default)
             .distinctUntilChanged()
             .onEach { room ->
@@ -77,6 +79,15 @@ class PlumbViewModel(
             }
             .launchIn(viewModelScope)
         roomScan.status.onEach { onEvent(PlumbEvent.ScanStatusChanged(it)) }.launchIn(viewModelScope)
+    }
+
+    /**
+     * Where the user stood when the app opened (tracking space). Walls face the side they can be
+     * seen from this point; it is the only viewpoint the app can read (camera-anchored poses are
+     * not readable from the scene graph).
+     */
+    fun onLaunchPoint(p: Vec3) {
+        launchPoint.value = p
     }
 
     fun onEvent(event: PlumbEvent) {

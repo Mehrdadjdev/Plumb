@@ -13,8 +13,8 @@ import kotlin.math.abs
 /** The full room pipeline on the real emulator apartment scan (planes + environment mesh). */
 class RoomBuilderFixtureTest {
     private val scan = ScanFixture.apartment
-    /** Where the emulator user stood: start point and the corridor by the door. */
-    private val viewers = listOf(Vec3(0f, 1.6f, 0f), Vec3(4.6f, 1.6f, 0.4f))
+    /** What the app passes: the point the emulator user launched from (tracking origin). */
+    private val viewers = listOf(Vec3(0f, 1.6f, 0f))
     private val room = RoomBuilder.build(scan.planes, scan.meshes, viewers)
     private val planesOnly = RoomBuilder.build(scan.planes, emptyList(), viewers)
     private fun s(suffix: String) = room.surfaces.first { it.id.endsWith(suffix) }
@@ -68,6 +68,12 @@ class RoomBuilderFixtureTest {
         assertTrue(planesOnly.curves.isEmpty())
         assertTrue(planesOnly.walls.all { it.insetStart == 0f && it.insetEnd == 0f })
         assertEquals(2, planesOnly.niches.size)
+    }
+
+    @Test fun withoutAViewpointTheCorridorWallFlips() {
+        // Documents why the launch point is passed: the centroid fallback gets 0d3b wrong.
+        val blind = RoomBuilder.build(scan.planes, scan.meshes)
+        assertTrue(blind.surfaces.first { it.id.endsWith("0d3b") }.normal.z < -0.9f)
     }
 
     @Test fun corridorWallFacesTheCorridor() {

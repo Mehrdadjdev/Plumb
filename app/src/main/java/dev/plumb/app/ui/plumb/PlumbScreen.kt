@@ -235,7 +235,9 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
             label = tag
         }.onSuccess {
             scene = created
-            Log.i(TAG, "SCENE_READY")
+            val origin = created.tracking.convertPositionFrom(Vector3(0f, 0f, 0f), created.root)
+            viewModel.onLaunchPoint(Vec3(origin.x, origin.y, origin.z))
+            Log.i(TAG, "SCENE_READY launchPoint=(${origin.x}, ${origin.z})")
             runCatching {
                 val chip = checkNotNull(attachments.entity(CHIP_ID)) { "Recall chip attachment missing" }
                 chip.components.set(AccessibilityComponent(label = "Bring panels here", value = "Moves the Plumb panels in front of you"))
