@@ -16,15 +16,8 @@ object SurfaceFactory {
     const val MIN_WALL_AREA_M2 = 0.6f
     const val MIN_OPENING_AREA_M2 = 0.15f
 
-    fun build(raw: List<RawPlane>): List<Surface> {
-        val framed = raw.mapNotNull { frame(it) }
-        val interior = interiorReference(framed)
-        return framed.map { s ->
-            if (s.kind == SurfaceKind.WALL || s.kind == SurfaceKind.DOOR || s.kind == SurfaceKind.WINDOW) {
-                faceToward(s, interior)
-            } else s
-        }.filter { keep(it) }.sortedBy { it.id }
-    }
+    /** Plane-only room surfaces (no mesh refinement); see [RoomBuilder] for the full pipeline. */
+    fun build(raw: List<RawPlane>): List<Surface> = RoomBuilder.build(raw).surfaces
 
     internal fun kindOf(semantic: String, facing: PlaneFacing): SurfaceKind = when (semantic) {
         "WALL", "VIRTUAL_WALL" -> if (facing == PlaneFacing.VERTICAL) SurfaceKind.WALL else SurfaceKind.OTHER
@@ -80,16 +73,48 @@ object SurfaceFactory {
         return sum * (1f / walls.size)
     }
 
+    /**
+     * Turns each vertical surface toward the side the viewer was actually on. Every head sample
+     * that can see the surface (no other wall in between, top view) votes for its side; with no
+     * usable sample, falls back to [fallback].
+     */
+    internal fun orient(surfaces: List<Surface>, viewers: List<Vec3>, fallback: Vec3): List<Surface> {
+        val blockers = surfaces.filter { it.kind == SurfaceKind.WALL && abs(it.normal.y) < 0.5f }
+        return surfaces.map { s ->
+            if (abs(s.normal.y) >= 0.5f || s.kind == SurfaceKind.FURNITURE || s.kind == SurfaceKind.SHELF) return@map s
+            var vote = 0f
+            viewers.forEach { p ->
+                val d = s.distance(Vec3(p.x, s.center.y, p.z))
+                if (abs(d) < 0.05f) return@forEach
+                val seen = blockers.none { b -> b.id != s.id && crosses(p, s.center, b) }
+                if (seen) vote += if (d > 0f) 1f else -1f
+            }
+            when {
+                vote > 0f -> s
+                vote < 0f -> s.copy(normal = -s.normal, right = -s.right, insetStart = s.insetEnd, insetEnd = s.insetStart)
+                else -> faceToward(s, viewers.firstOrNull() ?: fallback)
+            }
+        }
+    }
+
+    /** Top-view segment [p]–[q] crosses wall [b] (shrunk 5 cm at each end). */
+    private fun crosses(p: Vec3, q: Vec3, b: Surface): Boolean {
+        val a1 = b.center - b.right * (b.width / 2f - 0.05f); val a2 = b.center + b.right * (b.width / 2f - 0.05f)
+        fun side(o: Vec3, x: Vec3, y: Vec3) = (x.x - o.x) * (y.z - o.z) - (x.z - o.z) * (y.x - o.x)
+        val d1 = side(a1, a2, p); val d2 = side(a1, a2, q); val d3 = side(p, q, a1); val d4 = side(p, q, a2)
+        return d1 * d2 < 0f && d3 * d4 < 0f
+    }
+
     internal fun faceToward(s: Surface, interior: Vec3): Surface {
         val toInterior = Vec3(interior.x - s.center.x, 0f, interior.z - s.center.z)
         return if ((s.normal dot toInterior) >= 0f) s
-        else s.copy(normal = -s.normal, right = -s.right)
+        else s.copy(normal = -s.normal, right = -s.right, insetStart = s.insetEnd, insetEnd = s.insetStart)
     }
 
-    private fun keep(s: Surface): Boolean = when (s.kind) {
+    internal fun keep(s: Surface): Boolean = when (s.kind) {
         SurfaceKind.WALL -> s.area >= MIN_WALL_AREA_M2
         SurfaceKind.DOOR, SurfaceKind.WINDOW -> s.area >= MIN_OPENING_AREA_M2
-        SurfaceKind.FLOOR, SurfaceKind.CEILING, SurfaceKind.FURNITURE -> true
+        SurfaceKind.FLOOR, SurfaceKind.CEILING, SurfaceKind.FURNITURE, SurfaceKind.NICHE_SIDE, SurfaceKind.SHELF -> true
         SurfaceKind.OTHER -> false
     }
 }

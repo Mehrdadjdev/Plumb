@@ -333,7 +333,7 @@ internal class RoomScene : AutoCloseable {
 
     private fun drawDimensionGuide(u: PlacedUnit, wall: Surface, floorY: Float) {
         val y = floorY + u.bottom + u.item.height / 2f
-        val start = -wall.width / 2f
+        val start = wall.usableStart
         val len = u.left - start
         if (len > 0.01f) {
             val p = wallPoint(wall, start + len / 2f, y, 0.01f)

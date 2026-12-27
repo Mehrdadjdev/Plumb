@@ -76,12 +76,18 @@ class PlumbReducerTest {
         assertTrue(s.doneSteps.isEmpty())
     }
 
-    @Test fun wallsInUseSurviveATransientTrackingDrop() {
+    @Test fun aTransientTrackingDropParksTheLayoutInsteadOfPinningAGhostWall() {
         val s = start.then(PlumbEvent.RoomUpdated(room), PlumbEvent.SetMode(Mode.DESIGN), PlumbEvent.TapWall("back", Vec3(0f, 2f, -3f)))
         val after = s.then(PlumbEvent.RoomUpdated(RoomModel.EMPTY))
-        assertEquals(1, after.units.size)
-        assertEquals("back", after.selectedWallId)
-        assertTrue(after.room.surface("back") != null)
+        // The vanished wall is not kept on screen (that was the "wall in the middle of the room" bug)...
+        assertTrue(after.room.surface("back") == null)
+        assertTrue(after.units.isEmpty())
+        // ...but the unit is not lost: it is parked, saved, and comes back with the wall.
+        assertEquals(1, after.parkedUnits.size)
+        assertEquals(1, after.toSaved().units.size)
+        val back = after.then(PlumbEvent.RoomUpdated(room))
+        assertEquals(1, back.units.size)
+        assertEquals("back", back.units.single().wallId)
     }
 
     @Test fun tracingAServiceFlagsTheUnitAboveIt() {

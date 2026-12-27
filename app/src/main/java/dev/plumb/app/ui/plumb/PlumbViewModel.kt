@@ -15,7 +15,10 @@ import dev.plumb.app.domain.model.SavedLayout
 import dev.plumb.app.data.room.PicoRoomScanRepository
 import dev.plumb.app.data.room.RoomScanRepository
 import dev.plumb.app.domain.model.RoomModel
-import dev.plumb.app.domain.room.SurfaceFactory
+import dev.plumb.app.domain.room.RoomBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import dev.plumb.app.platform.audio.ToneSoundPlayer
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,14 +45,19 @@ class PlumbViewModel(
     val uiState: StateFlow<PlumbUiState> = _uiState.asStateFlow()
 
     init {
-        roomScan.planes
+        combine(roomScan.planes, roomScan.meshes) { planes, meshes -> planes to meshes }
             .debounce(ROOM_DEBOUNCE_MS)
-            .map { RoomModel(SurfaceFactory.build(it)) }
+            .map { (planes, meshes) -> RoomBuilder.build(planes, meshes) }
+            .flowOn(Dispatchers.Default)
             .distinctUntilChanged()
             .onEach { room ->
-                Log.i(TAG, "ROOM walls=${room.walls.size} openings=${room.openings.size} floorY=${"%.2f".format(room.floorY)}")
+                Log.i(
+                    TAG,
+                    "ROOM walls=${room.walls.size} openings=${room.openings.size} curves=${room.curves.size} " +
+                        "niches=${room.niches.size} shelves=${room.shelves.size} floorY=${"%.2f".format(room.floorY)}",
+                )
                 room.surfaces.forEach { w ->
-                    Log.d(TAG, "SURF ${w.kind} ${w.id.takeLast(4)} w=${"%.2f".format(w.width)} h=${"%.2f".format(w.height)} c=(${"%.2f".format(w.center.x)},${"%.2f".format(w.center.y)},${"%.2f".format(w.center.z)}) n=(${"%.2f".format(w.normal.x)},${"%.2f".format(w.normal.y)},${"%.2f".format(w.normal.z)})")
+                    Log.d(TAG, "SURF ${w.kind} ${w.id.takeLast(4)} w=${"%.2f".format(w.width)} h=${"%.2f".format(w.height)} c=(${"%.2f".format(w.center.x)},${"%.2f".format(w.center.y)},${"%.2f".format(w.center.z)}) n=(${"%.2f".format(w.normal.x)},${"%.2f".format(w.normal.y)},${"%.2f".format(w.normal.z)}) inset=${w.insetStart}/${w.insetEnd}")
                 }
                 onEvent(PlumbEvent.RoomUpdated(room))
                 pendingRestore?.takeIf { room.walls.isNotEmpty() }?.let {

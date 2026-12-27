@@ -1,6 +1,7 @@
 package dev.plumb.app.domain.layout
 
 import dev.plumb.app.domain.geom.Vec3
+import dev.plumb.app.domain.model.CurvedWall
 import dev.plumb.app.domain.model.Opening
 import dev.plumb.app.domain.model.RoomModel
 import dev.plumb.app.domain.model.Surface
@@ -62,6 +63,12 @@ sealed interface Conflict {
     data class HitsWall(override val unitId: String, val surfaceId: String) : Conflict {
         override val message = "Runs into another wall"
     }
+    data class HitsShelf(override val unitId: String, val surfaceId: String) : Conflict {
+        override val message = "Runs into a built-in shelf"
+    }
+    data class HitsCurve(override val unitId: String, val curveId: String) : Conflict {
+        override val message = "Runs into a curved wall"
+    }
 }
 
 /** Unit pose in tracking space, derived from wall frame + layout numbers. */
@@ -103,9 +110,10 @@ object LayoutEngine {
             val hit = others.firstOrNull { overlaps(cur, it) } ?: return cur
             val leftC = hit.left - cur.item.width / 2f
             val rightC = hit.right + cur.item.width / 2f
-            val half = wall.width / 2f - cur.item.width / 2f
+            val lo = wall.usableStart + cur.item.width / 2f
+            val hi = wall.usableEnd - cur.item.width / 2f
             val candidates = listOf(leftC, rightC)
-                .filter { it >= -half - 0.001f && it <= half + 0.001f }
+                .filter { it >= lo - 0.001f && it <= hi + 0.001f }
                 .sortedBy { abs(it - u.offset) }
             val next = candidates.map { cur.copy(offset = it) }.firstOrNull { c -> others.none { overlaps(c, it) } }
                 ?: candidates.firstOrNull()?.let { cur.copy(offset = it) }
@@ -128,17 +136,20 @@ object LayoutEngine {
         val out = mutableListOf<Conflict>()
         val floorY = room.floorY
         val furniture = room.surfaces.filter { it.kind == SurfaceKind.FURNITURE }
-        val otherWalls = room.walls
+        val otherWalls = room.solidWalls
+        val shelves = room.shelves
         units.groupBy { it.wallId }.forEach { (wallId, onWall) ->
             val wall = room.surface(wallId) ?: return@forEach
             val openings = room.openingsOn(wall)
             onWall.forEach { u ->
-                if (u.left < -wall.width / 2f - 0.005f || u.right > wall.width / 2f + 0.005f) out += Conflict.OffWall(u.id)
+                if (u.left < wall.usableStart - 0.005f || u.right > wall.usableEnd + 0.005f) out += Conflict.OffWall(u.id)
                 openings.firstOrNull { o -> blocks(u, o, floorY) }?.let { out += Conflict.BlocksOpening(u.id, it.kind) }
                 onWall.firstOrNull { o -> o.id != u.id && overlaps(u, o) }?.let { out += Conflict.Overlaps(u.id, it.id) }
                 val pose = pose(u, wall, floorY)
                 furniture.firstOrNull { f -> intersects(u, pose, f) }?.let { out += Conflict.HitsFurniture(u.id, it.id) }
                 otherWalls.firstOrNull { w -> w.id != wallId && intersects(u, pose, w, WALL_TOLERANCE_M) }?.let { out += Conflict.HitsWall(u.id, it.id) }
+                shelves.firstOrNull { f -> intersects(u, pose, f) }?.let { out += Conflict.HitsShelf(u.id, it.id) }
+                room.curves.firstOrNull { c -> hitsCurve(u, pose, c, floorY) }?.let { out += Conflict.HitsCurve(u.id, it.id) }
             }
         }
         return out
@@ -165,6 +176,24 @@ object LayoutEngine {
         return false
     }
 
+    /** True when a point of the curved run lies inside the unit's footprint (top view) and height band. */
+    internal fun hitsCurve(u: PlacedUnit, pose: UnitPose, c: CurvedWall, floorY: Float): Boolean {
+        val uBottom = floorY + u.bottom
+        if (uBottom + u.item.height < c.bottomY + 0.02f || uBottom > c.topY - 0.02f) return false
+        val hw = u.item.width / 2f - WALL_TOLERANCE_M
+        val hd = u.item.depth / 2f - WALL_TOLERANCE_M
+        if (hw <= 0f || hd <= 0f) return false
+        c.points.zipWithNext().forEach { (a, b) ->
+            for (k in 0..4) {
+                val t = k / 4f
+                val p = Vec3(a.x + (b.x - a.x) * t, pose.center.y, a.z + (b.z - a.z) * t)
+                val d = p - pose.center
+                if (abs(d dot pose.right) < hw && abs(d dot pose.normal) < hd) return true
+            }
+        }
+        return false
+    }
+
     const val FURNITURE_TOLERANCE_M = 0.02f
 
     /** Neighbouring wall planes overlap by up to ~2 cm in real scans (measured in the emulator room). */
@@ -179,7 +208,7 @@ object LayoutEngine {
     }
 
     /** Distance from the wall's left end to the unit's left side, in meters. */
-    fun fromLeftEnd(unit: PlacedUnit, wall: Surface): Float = unit.left + wall.width / 2f
+    fun fromLeftEnd(unit: PlacedUnit, wall: Surface): Float = unit.left - wall.usableStart
 
     internal fun blocks(u: PlacedUnit, o: Opening, floorY: Float): Boolean {
         val alongOverlap = u.left < o.end - 0.005f && u.right > o.start + 0.005f
@@ -197,8 +226,9 @@ object LayoutEngine {
     internal fun snap(v: Float): Float = (v / GRID_M).roundToInt() * GRID_M
 
     private fun clampOnWall(offset: Float, width: Float, wall: Surface): Float {
-        val half = wall.width / 2f - width / 2f
-        return if (half <= 0f) 0f else offset.coerceIn(-half, half)
+        val lo = wall.usableStart + width / 2f
+        val hi = wall.usableEnd - width / 2f
+        return if (hi < lo) (wall.usableStart + wall.usableEnd) / 2f else offset.coerceIn(lo, hi)
     }
 
     /** Flush-snaps a unit to a neighbour edge (same height band) within [SNAP_M]. */

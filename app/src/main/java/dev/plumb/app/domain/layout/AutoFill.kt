@@ -65,8 +65,8 @@ object AutoFill {
         val placed = mutableListOf<PlacedUnit>()
         var number = firstNumber
         val narrowest = items.minOf { it.width }
-        var x = -wall.width / 2f
-        while (x + narrowest <= wall.width / 2f + 0.001f) {
+        var x = wall.usableStart
+        while (x + narrowest <= wall.usableEnd + 0.001f) {
             val fit = items.firstNotNullOfOrNull { item ->
                 val u = PlacedUnit("U$number", item, wall.id, LayoutEngine.snap(x + item.width / 2f), item.defaultBottomM + shift)
                 u.takeIf { ok(it, wall, room, existing + placed, services) }
@@ -83,7 +83,7 @@ object AutoFill {
     }
 
     private fun ok(u: PlacedUnit, wall: Surface, room: RoomModel, others: List<PlacedUnit>, services: List<HiddenService>): Boolean {
-        if (u.left < -wall.width / 2f - 0.001f || u.right > wall.width / 2f + 0.001f) return false
+        if (u.left < wall.usableStart - 0.001f || u.right > wall.usableEnd + 0.001f) return false
         if (LayoutEngine.conflicts(others + u, room).any { it.unitId == u.id }) return false
         return InstallPlanner.drillsFor(u).none { InstallPlanner.withHazard(it, services).unsafe }
     }
