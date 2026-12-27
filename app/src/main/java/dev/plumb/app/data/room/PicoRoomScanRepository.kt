@@ -13,6 +13,7 @@ import dev.plumb.app.domain.geom.Vec3
 import dev.plumb.app.domain.model.PlaneFacing
 import dev.plumb.app.domain.model.RawMesh
 import dev.plumb.app.domain.model.RawPlane
+import dev.plumb.app.domain.room.Occluders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,13 +36,16 @@ import kotlinx.coroutines.launch
 class PicoRoomScanRepository : RoomScanRepository {
     private val _planes = MutableStateFlow<List<RawPlane>>(emptyList())
     private val _meshes = MutableStateFlow<List<RawMesh>>(emptyList())
+    private val _occluders = MutableStateFlow<List<RawMesh>>(emptyList())
     private val _status = MutableStateFlow(ScanStatus.IDLE)
     override val planes: StateFlow<List<RawPlane>> = _planes.asStateFlow()
     override val meshes: StateFlow<List<RawMesh>> = _meshes.asStateFlow()
+    override val occluders: StateFlow<List<RawMesh>> = _occluders.asStateFlow()
     override val status: StateFlow<ScanStatus> = _status.asStateFlow()
 
     private val planeSet = AnchorSet<RawPlane> { it.id }
     private val meshSet = AnchorSet<RawMesh> { it.id }
+    private val occluderSet = AnchorSet<RawMesh> { it.id }
     private var scope: CoroutineScope? = null
     private var planeSub: Cancellable? = null
     private var meshSub: Cancellable? = null
@@ -74,8 +78,15 @@ class PicoRoomScanRepository : RoomScanRepository {
             meshSub = MeshTrackingManager.subscribeAnchorUpdate { update ->
                 val id = update.anchor.anchorUUID.toString()
                 when (update.event) {
-                    AnchorUpdate.Event.REMOVED -> _meshes.value = meshSet.remove(id)
-                    else -> update.anchor.toRawOrNull()?.let { _meshes.value = meshSet.upsert(it) }
+                    AnchorUpdate.Event.REMOVED -> {
+                        _meshes.value = meshSet.remove(id)
+                        _occluders.value = occluderSet.remove(id)
+                    }
+                    else -> {
+                        update.anchor.toRawOrNull()?.let { _meshes.value = meshSet.upsert(it) }
+                        val occ = update.anchor.toOccluderOrNull()
+                        _occluders.value = if (occ != null) occluderSet.upsert(occ) else occluderSet.remove(id)
+                    }
                 }
                 meshResync = s.debounced(meshResync) { resyncMeshes() }
             }
@@ -118,7 +129,14 @@ class PicoRoomScanRepository : RoomScanRepository {
     private suspend fun resyncMeshes() {
         if (meshSub == null) return
         runCatching { MeshTrackingManager.loadAllAnchors() }
-            .onSuccess { all -> _meshes.value = meshSet.replaceAll(all.mapNotNull { it.toRawOrNull() }) }
+            .onSuccess { all ->
+                _meshes.value = meshSet.replaceAll(all.mapNotNull { it.toRawOrNull() })
+                _occluders.value = occluderSet.replaceAll(all.mapNotNull { it.toOccluderOrNull() })
+                val labels = all.flatMap { a -> runCatching { a.semantics.map { it.name } }.getOrDefault(emptyList()) }
+                    .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(8)
+                Log.i(TAG, "mesh resync anchors=${all.size} occluders=${_occluders.value.size} " +
+                    "tris=${_occluders.value.sumOf { it.indices.size / 3 }} labels=$labels")
+            }
             .onFailure { Log.w(TAG, "mesh resync failed", it) }
     }
 
@@ -164,10 +182,21 @@ class PicoRoomScanRepository : RoomScanRepository {
         )
     }.getOrNull()
 
+    /** The furniture triangles of this mesh chunk, compacted; null when it has none. */
+    private fun MeshAnchor.toOccluderOrNull(): RawMesh? = runCatching {
+        val labels = semantics.map { it.name }
+        val tris = Occluders.triangles(indices.toList(), labels)
+        val (verts, idx) = Occluders.compact(vertices.map { Vec3(it.x, it.y, it.z) }, tris) ?: return null
+        val p = transform.position
+        val q = transform.rotation.toQuat()
+        RawMesh(anchorUUID.toString(), OCCLUDER_LABEL, Vec3(p.x, p.y, p.z), Quat(q.x, q.y, q.z, q.w), verts, idx)
+    }.getOrNull()
+
     private companion object {
         const val TAG = "Plumb"
         const val BURST_QUIET_MS = 1200L
         const val RESYNC_MS = 15_000L
         val MESH_LABELS = setOf("WALL", "WINDOW", "DOOR")
+        const val OCCLUDER_LABEL = "OCCLUDER"
     }
 }

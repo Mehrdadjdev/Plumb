@@ -22,6 +22,11 @@ Status: emulator only; no real-device FPS measured yet (run `pico-app-performanc
 - Per-room-rebuild resources (wall colliders, curve meshes) are released on each rebuild.
 - Panels: two camera-anchor entities (panel dock, recall chip) and one 320×96 dp chip panel. No per-frame work.
 
+## Occlusion load (added Dec 27)
+- Occluders: one entity + mesh per environment-mesh anchor with furniture (emulator apartment: 28 anchors, ~44k triangles), depth-only (opacity 0). Rebuilt per anchor only when its mesh changes; updates debounced 700 ms.
+- All virtual materials render in the transparent pass (opacity 1, depth write) so draw-order groups apply: no early-Z for those meshes (units, markers, overlays; ~200 entities).
+- Device measurement still required (`pico-app-performance-check`).
+
 ## Budget for follow-up increments
 - Keep Entities < 400 and draw calls proportional; reuse the shared box mesh and materials.
 - No per-frame Compose state writes; animation goes frame loop → ECS transforms.

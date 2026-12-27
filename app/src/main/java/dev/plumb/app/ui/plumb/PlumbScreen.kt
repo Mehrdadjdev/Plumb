@@ -153,6 +153,11 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
         rig?.dock(uiState.panelsFollow)
     }
 
+    val occluders by viewModel.occluders.collectAsStateWithLifecycle()
+    LaunchedEffect(scene, occluders) {
+        scene?.syncOccluders(occluders)
+    }
+
     LaunchedEffect(scene) {
         val s = scene ?: return@LaunchedEffect
         val start = withFrameNanos { it }

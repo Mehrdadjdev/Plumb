@@ -11,6 +11,8 @@ enum class ScanStatus { IDLE, NEEDS_PERMISSION, SCANNING, READY, UNAVAILABLE }
 interface RoomScanRepository {
     val planes: StateFlow<List<RawPlane>>
     val meshes: StateFlow<List<RawMesh>>
+    /** Furniture and object parts of the environment mesh, used to hide virtual content behind them. */
+    val occluders: StateFlow<List<RawMesh>>
     val status: StateFlow<ScanStatus>
     fun start()
     fun stop()

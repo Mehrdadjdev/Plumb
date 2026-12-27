@@ -2,6 +2,8 @@ package dev.plumb.app.ui.plumb.scene
 
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.DirectionalLightComponent
+import com.pico.spatial.core.ecs.DrawOrderGroup
+import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.ModelComponent
@@ -29,6 +31,7 @@ import dev.plumb.app.domain.layout.LayoutEngine
 import dev.plumb.app.domain.layout.Mount
 import dev.plumb.app.domain.layout.PlacedUnit
 import dev.plumb.app.domain.model.CurvedWall
+import dev.plumb.app.domain.model.RawMesh
 import dev.plumb.app.domain.model.RoomModel
 import dev.plumb.app.domain.model.SurfaceKind
 import dev.plumb.app.domain.model.Surface
@@ -36,6 +39,24 @@ import dev.plumb.app.ui.plumb.Mode
 import dev.plumb.app.ui.plumb.PlumbUiState
 import kotlin.math.abs
 import kotlin.math.sin
+
+
+/**
+ * Real-world occlusion. The camera view (passthrough) has no depth, so real furniture is
+ * re-created from the environment mesh as invisible occluders: zero alpha, depth written.
+ * They draw first in [drawOrder]; every virtual entity draws after them in the same group and is
+ * depth-tested against them, so whatever lies behind real furniture is not drawn there.
+ * (An OPAQUE occluder would write alpha 1 and show black instead of the camera view.)
+ */
+private val OCCLUDER_BLENDING = BlendingMode.TRANSPARENT
+private const val OCCLUDER_ALPHA = 0f
+private val OCCLUDER_COLOR = Color4(0f, 0f, 0f, OCCLUDER_ALPHA)
+/**
+ * Draw order inside the group. Measured on the PICO emulator (SDK 6.3.4): the entity with the
+ * smaller order draws first. Occluders must draw first; with the orders swapped, nothing is hidden.
+ */
+private const val ORDER_OCCLUDER = 1
+private const val ORDER_CONTENT = 100
 
 /**
  * Owns every Entity and resource of the room overlay, the placed units and the install
@@ -54,6 +75,10 @@ internal class RoomScene : AutoCloseable {
     private val roomLayer = Entity().apply { setName("Plumb_Room") }
     private val unitLayer = Entity().apply { setName("Plumb_Units") }
     private val markerLayer = Entity().apply { setName("Plumb_Markers") }
+    private val occluderLayer = Entity().apply { setName("Plumb_Occluders") }
+    /** One entity per environment-mesh anchor; replaced only when that anchor's mesh changes. */
+    private val occluders = HashMap<String, Occluder>()
+    private class Occluder(val entity: Entity, val mesh: MeshResource, val key: Int)
 
     private val wallByEntity = HashMap<Entity, String>()
     private val unitByEntity = HashMap<Entity, String>()
@@ -98,6 +123,8 @@ internal class RoomScene : AutoCloseable {
     private lateinit var powerBand: UnlitMaterial
     private lateinit var guide: UnlitMaterial
     private lateinit var unitBox: MeshResource
+    private lateinit var occluderMat: UnlitMaterial
+    private val drawOrder: DrawOrderGroup = DrawOrderGroup.create()
 
     fun build(trackingPosition: Vector3, trackingRotation: SdkQuat) {
         root.addChild(tracking)
@@ -108,6 +135,7 @@ internal class RoomScene : AutoCloseable {
         tracking.addChild(roomLayer)
         tracking.addChild(unitLayer)
         tracking.addChild(markerLayer)
+        tracking.addChild(occluderLayer)
 
         val light = Entity().apply { setName("Plumb_KeyLight") }
         root.addChild(light)
@@ -132,6 +160,7 @@ internal class RoomScene : AutoCloseable {
         handle = pbr(Color4(0.15f, 0.15f, 0.16f, 1f), 0.3f).apply { setMetallic(0.8f) }
         selectedMat = pbr(Color4(0.55f, 0.85f, 1f, 1f), 0.4f).apply { setEmissiveColor(Color4(0.05f, 0.25f, 0.4f, 1f)) }
         conflictMat = pbr(Color4(1f, 0.45f, 0.4f, 1f), 0.5f).apply { setEmissiveColor(Color4(0.35f, 0.04f, 0.02f, 1f)) }
+        occluderMat = occluderMaterial()
         ghost = unlit(Color4(0.85f, 0.9f, 1f, 1f), 0.18f)
         ghostActive = unlit(Color4(0.4f, 0.85f, 1f, 1f), 0.45f)
         laser = unlit(Color4(0.2f, 1f, 0.35f, 1f))
@@ -262,6 +291,7 @@ internal class RoomScene : AutoCloseable {
         val strip = Entity().apply { setName("Curve_$i") }
         roomLayer.addChild(strip)
         strip.components.set(ModelComponent(mesh, curveTint))
+        strip.components.set(DrawOrderGroupComponent(drawOrder, ORDER_CONTENT))
         pts.zipWithNext().forEachIndexed { k, (a, b) ->
             val dir = Vec3(b.x - a.x, 0f, b.z - a.z)
             val len = dir.length()
@@ -436,10 +466,55 @@ internal class RoomScene : AutoCloseable {
         return p to Quat.fromBasis(wall.right, wall.up, wall.normal)
     }
 
+    /**
+     * Keeps one invisible, depth-writing copy of each real furniture mesh in the scene, so virtual
+     * content behind a sofa or table is hidden by it. Anchors whose mesh did not change are kept.
+     */
+    fun syncOccluders(meshes: List<RawMesh>) {
+        if (closed) return
+        val live = meshes.associateBy { it.id }
+        occluders.keys.filter { it !in live }.forEach { dropOccluder(it) }
+        live.values.forEach { m ->
+            val key = occluderKey(m)
+            if (occluders[m.id]?.key == key) return@forEach
+            dropOccluder(m.id)
+            val positions = m.vertices.map { Vector3(it.x, it.y, it.z) }
+            val normals = List(positions.size) { Vector3(0f, 1f, 0f) }
+            val mesh = runCatching {
+                MeshResource.createWithMeshModel(MeshModel(positions, m.indices, normals), name = "plumb_occluder_${m.id.hashCode()}")
+                    .also { it.toGlobal() }
+            }.getOrElse { return@forEach }
+            val e = Entity().apply { setName("Occluder_${m.id.takeLast(6)}") }
+            occluderLayer.addChild(e)
+            transform(e).apply {
+                setPosition(Vector3(m.position.x, m.position.y, m.position.z))
+                setQuaternion(SdkQuat(m.rotation.x, m.rotation.y, m.rotation.z, m.rotation.w))
+            }
+            e.components.set(ModelComponent(mesh, occluderMat))
+            e.components.set(DrawOrderGroupComponent(drawOrder, ORDER_OCCLUDER))
+            occluders[m.id] = Occluder(e, mesh, key)
+        }
+    }
+
+    private fun dropOccluder(id: String) {
+        val o = occluders.remove(id) ?: return
+        if (o.entity.valid) o.entity.destroy()
+        o.mesh.close()
+    }
+
+    private fun occluderKey(m: RawMesh): Int {
+        var h = m.indices.size * 31 + m.vertices.size
+        h = h * 31 + m.position.hashCode()
+        val step = (m.vertices.size / 16).coerceAtLeast(1)
+        for (i in m.vertices.indices step step) h = h * 31 + m.vertices[i].hashCode()
+        return h
+    }
+
     override fun close() {
         if (closed) return
         closed = true
         wallByEntity.clear(); unitByEntity.clear(); wallHighlights.clear(); pulsing.clear(); pulsingAlongWall.clear()
+        occluders.keys.toList().forEach { dropOccluder(it) }
         if (root.valid) root.destroy()
         roomResources.asReversed().forEach { it.close() }
         roomResources.clear()
@@ -464,6 +539,7 @@ internal class RoomScene : AutoCloseable {
         val e = Entity().apply { setName(name) }
         parent.addChild(e)
         e.components.set(ModelComponent(unitBox, material))
+        e.components.set(DrawOrderGroupComponent(drawOrder, ORDER_CONTENT))
         transform(e).apply {
             setPosition(offset)
             setScaleVector(size)
@@ -488,16 +564,30 @@ internal class RoomScene : AutoCloseable {
         Finish.GRAPHITE -> graphite
     }
 
-    private fun unlit(c: Color4, opacity: Float = 1f): UnlitMaterial = own(UnlitMaterial.create()).apply {
-        setBaseColor(c)
-        if (opacity < 1f) {
-            setBlendingMode(BlendingMode.TRANSPARENT)
-            setOpacity(opacity)
-            setDepthWrite(false)
-        }
+    /** Writes depth, shows nothing: the camera view (passthrough) stays visible where it draws. */
+    private fun occluderMaterial(): UnlitMaterial = own(UnlitMaterial.create(OCCLUDER_BLENDING)).apply {
+        setBaseColor(OCCLUDER_COLOR)
+        if (OCCLUDER_BLENDING != BlendingMode.OPAQUE) setOpacity(OCCLUDER_ALPHA)
+        setDepthWrite(true)
+        setDepthTest(true)
     }
 
-    private fun pbr(c: Color4, roughness: Float): PhysicallyBasedMaterial = own(PhysicallyBasedMaterial.create()).apply {
+    private fun unlit(c: Color4, opacity: Float = 1f): UnlitMaterial = own(UnlitMaterial.create(BlendingMode.TRANSPARENT)).apply {
+        setBaseColor(c)
+        setOpacity(opacity)
+        // Solid lines and marks write depth like opaque surfaces; translucent tints do not.
+        setDepthWrite(opacity >= 1f)
+        setDepthTest(true)
+    }
+
+    /**
+     * Solid-looking but in the transparent pass (opacity 1, depth written) so draw-order groups
+     * apply: it must draw after the occluders to be hidden behind real furniture.
+     */
+    private fun pbr(c: Color4, roughness: Float): PhysicallyBasedMaterial = own(PhysicallyBasedMaterial.create(BlendingMode.TRANSPARENT)).apply {
+        setOpacity(1f)
+        setDepthWrite(true)
+        setDepthTest(true)
         setBaseColor(c)
         setRoughness(roughness)
         setMetallic(0f)

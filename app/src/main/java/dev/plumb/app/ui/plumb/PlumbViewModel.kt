@@ -26,6 +26,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import dev.plumb.app.domain.model.RawMesh
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -43,6 +46,11 @@ class PlumbViewModel(
     /** Saved layout waiting for its walls to be detected; applied once. */
     private var pendingRestore: SavedLayout? = layouts.load()?.takeUnless { it.isEmpty }
     private val launchPoint = MutableStateFlow<Vec3?>(null)
+
+    /** Real furniture meshes that hide virtual content behind them (rendering only, not layout state). */
+    val occluders: StateFlow<List<RawMesh>> = roomScan.occluders
+        .debounce(OCCLUDER_DEBOUNCE_MS)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     private val _uiState = MutableStateFlow(PlumbUiState(catalog = catalog.items, selectedItemId = catalog.items.firstOrNull()?.id))
     val uiState: StateFlow<PlumbUiState> = _uiState.asStateFlow()
 
@@ -109,6 +117,7 @@ class PlumbViewModel(
         const val TAG = "Plumb"
         private const val ROOM_DEBOUNCE_MS = 400L
         private const val SAVE_DEBOUNCE_MS = 500L
+        private const val OCCLUDER_DEBOUNCE_MS = 700L
         val Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]!!

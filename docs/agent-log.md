@@ -89,3 +89,14 @@ official rules, real-headset testing and the final video edit.
 - **Panels behind you**: panels now dock in front of you at launch, with a head-locked
   "Bring panels here" chip and a "Follow me" switch. Verified on the emulator by turning
   the camera 90° and pressing the chip (screenshots in `research/plumb/scan/`).
+
+## Dec 27 — real-world occlusion
+
+- Root cause: passthrough has no depth in SDK 6.3.4 and furniture meshes were discarded, so
+  virtual content always drew in front. Fix: furniture triangles from the environment mesh
+  rendered as invisible depth-writing occluders, drawn first via a shared `DrawOrderGroup`.
+- Tried and rejected: opaque occluder (renders black); occluder ordered last (no effect).
+  The draw-order rule is the reverse of the bundled guide; recorded in code and docs.
+- Verified with same-pose emulator screenshots (`docs/occlusion/`). Real headset untested.
+- Live confirmation of the re-localisation fix: switching the emulator scene away and back,
+  the app reported "Wall found again under a new scan: moved 8 item(s) back onto it."

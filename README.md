@@ -22,6 +22,8 @@ The layout is saved on the device and restored on the same walls at the next lau
 re-localises and a wall comes back under a new id, its items move to the matching wall (same size);
 until then they wait, saved, instead of floating where the wall used to be.
 
+Real furniture hides the virtual units behind it (mesh-based occlusion, see `docs/OCCLUSION.md`).
+
 The two windows open in front of you. A small **Bring panels here** chip stays low in your view and
 calls them back after you turn or walk away; **Follow me** keeps them in view all the time.
 
