@@ -100,3 +100,7 @@ official rules, real-headset testing and the final video edit.
 - Verified with same-pose emulator screenshots (`docs/occlusion/`). Real headset untested.
 - Live confirmation of the re-localisation fix: switching the emulator scene away and back,
   the app reported "Wall found again under a new scan: moved 8 item(s) back onto it."
+- Custom emulator background test: a 2:1 panorama set with `pico-cli emulator config set
+  background <png>` displays as passthrough, but Plumb then sees 0 planes and 0 mesh anchors
+  (`ROOM walls=0`, `mesh resync anchors=0`). Only the built-in presets come with room geometry.
+  A custom panorama is a backdrop and cannot be used to test scanning.
