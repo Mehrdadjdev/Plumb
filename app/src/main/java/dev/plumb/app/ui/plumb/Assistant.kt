@@ -1,0 +1,272 @@
+package dev.plumb.app.ui.plumb
+
+import dev.plumb.app.domain.infra.FixtureKind
+import dev.plumb.app.domain.infra.ZoneRules
+import dev.plumb.app.domain.install.InstallPlanner
+import dev.plumb.app.domain.model.ServiceKind
+
+/** Where the guided "find what's in my walls" survey is. */
+enum class SurveyStep { OFF, PICK_WALL, SHOW_POWER, SHOW_WATER, REVIEW }
+
+/** One line of the conversation. */
+data class AssistantLine(val fromUser: Boolean, val text: String)
+
+/**
+ * The assistant's part of the screen state. [suggestions] are tappable replies: the same input
+ * path as speech, so the whole loop works (and is testable) without a microphone.
+ */
+data class AssistantState(
+    val step: SurveyStep = SurveyStep.OFF,
+    val transcript: List<AssistantLine> = emptyList(),
+    val suggestions: List<String> = Assistant.IDLE_SUGGESTIONS,
+    /** Walls finished in this survey. */
+    val surveyedWalls: Set<String> = emptySet(),
+) {
+    val lastReply: String? get() = transcript.lastOrNull { !it.fromUser }?.text
+}
+
+/**
+ * Rule-based assistant: understands short commands, drives the app through [PlumbEvent]s and
+ * runs the survey dialogue. No network: every phrase it knows is in this file, so it behaves the
+ * same on the emulator and on the headset. A speech recogniser or a language model can sit in
+ * front of it later and hand it the same text.
+ */
+object Assistant {
+    const val MAX_LINES = 12
+    val IDLE_SUGGESTIONS = listOf("Find pipes and cables", "What's in this wall?", "Help")
+    private val POWER_SUGGESTIONS = listOf("Socket", "Switch", "Wall light", "Fuse box", "Done")
+    private val WATER_SUGGESTIONS = listOf("Sink or tap", "Radiator", "Toilet", "Shower", "Done")
+    private val REVIEW_SUGGESTIONS = listOf("No pipes in this wall", "No cables in this wall", "Mark a clear area", "Next wall", "Finish")
+
+    /** The user said (or tapped) [text]. Applies what it asks for and adds the reply. */
+    fun hear(state: PlumbUiState, text: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState {
+        val heard = state.withLine(AssistantLine(true, text.trim()))
+        val t = normalise(text)
+        if (t.isEmpty()) return heard
+        survey(heard, t, reduce)?.let { return it }
+        command(heard, t, reduce)?.let { return it }
+        return heard.reply("I didn't catch that. Try \"socket\", \"no pipes in this wall\", \"next step\" or \"help\".")
+    }
+
+    /**
+     * Lets the survey react to things done by pointing rather than talking: picking a wall moves
+     * on to the fittings, marking a fitting is acknowledged. Called after every non-speech event.
+     */
+    fun observe(before: PlumbUiState, after: PlumbUiState): PlumbUiState {
+        val a = after.assistant
+        return when (a.step) {
+            SurveyStep.PICK_WALL ->
+                if (after.selectedWall != null && after.selectedWallId != before.selectedWallId) startPower(after) else after
+            SurveyStep.SHOW_POWER, SurveyStep.SHOW_WATER -> {
+                val added = after.fixtures.size > before.fixtures.size
+                if (!added) after
+                else {
+                    val f = after.fixtures.last()
+                    after.reply("Got the ${f.kind.label.lowercase()} at ${InstallPlanner.cm(f.point.height)} cm. Another one, or say \"done\".")
+                }
+            }
+            else -> after
+        }
+    }
+
+    // --- survey -------------------------------------------------------------------------------
+
+    private fun survey(s: PlumbUiState, t: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState? {
+        if (t.matches(START)) return startSurvey(s)
+        if (s.assistant.step == SurveyStep.OFF) return null
+        if (t.matches(STOP)) return s.withoutTools().survey(SurveyStep.OFF, IDLE_SUGGESTIONS).reply("Survey stopped. Your fittings and notes are kept.")
+        return when (s.assistant.step) {
+            SurveyStep.PICK_WALL -> when {
+                t.matches(AT_WALL) && s.selectedWall != null -> startPower(s)
+                t.matches(AT_WALL) -> s.reply("Tap the wall in front of you so I know which one you mean.")
+                else -> null
+            }
+            SurveyStep.SHOW_POWER -> when {
+                t.matches(DONE) -> startWater(s.withoutTools())
+                else -> null
+            }
+            SurveyStep.SHOW_WATER -> when {
+                t.matches(DONE) -> review(reduce(s.withoutTools(), PlumbEvent.ShowGuesses(true)))
+                else -> null
+            }
+            SurveyStep.REVIEW -> when {
+                t.matches(NEXT_WALL) -> {
+                    val done = s.assistant.surveyedWalls + listOfNotNull(s.selectedWallId)
+                    s.copy(assistant = s.assistant.copy(surveyedWalls = done)).survey(SurveyStep.PICK_WALL, listOf("I'm at the wall", "Finish"))
+                        .reply("Walk to the next wall and tap it.")
+                }
+                t.matches(FINISH) -> finish(s)
+                else -> null
+            }
+            SurveyStep.OFF -> null
+        }
+    }
+
+    private fun startSurvey(s: PlumbUiState): PlumbUiState {
+        val st = s.withoutTools().copy(mode = Mode.DESIGN, selectedWallId = null)
+            .copy(assistant = s.assistant.copy(surveyedWalls = emptySet()))
+            .survey(SurveyStep.PICK_WALL, listOf("I'm at the wall", "Stop"))
+        return st.reply(
+            "Let's work out what's inside your walls without a plan. Walk to a wall you want to drill into and tap it. " +
+                "I'll ask you to show me the sockets, switches and taps on it.",
+        )
+    }
+
+    private fun startPower(s: PlumbUiState): PlumbUiState {
+        val wall = s.selectedWall ?: return s
+        return s.withoutTools().copy(fixtureTool = FixtureKind.SOCKET, mode = Mode.DESIGN)
+            .survey(SurveyStep.SHOW_POWER, POWER_SUGGESTIONS)
+            .reply(
+                "This wall is ${InstallPlanner.cm(wall.width)} cm wide. Show me every socket and switch on it: pick the kind, then tap each one. " +
+                    "Say \"done\" when there are no more (or if there are none).",
+            )
+    }
+
+    private fun startWater(s: PlumbUiState): PlumbUiState =
+        s.copy(fixtureTool = FixtureKind.SINK).survey(SurveyStep.SHOW_WATER, WATER_SUGGESTIONS)
+            .reply("Now water: is there a sink, tap, radiator, toilet or shower on this wall? Pick it and tap it, or say \"done\".")
+
+    private fun review(s: PlumbUiState): PlumbUiState {
+        val summary = zoneSummary(s.zones, s.selectedWallId)
+        return s.survey(SurveyStep.REVIEW, REVIEW_SUGGESTIONS).reply(
+            "$summary The amber bands are likely cable routes, blue bands likely pipes. They are guesses from the fittings, not measurements. " +
+                "If you know something, tell me, for example \"no pipes in this wall\". Otherwise say \"next wall\" or \"finish\".",
+        )
+    }
+
+    private fun finish(s: PlumbUiState): PlumbUiState {
+        val walls = (s.assistant.surveyedWalls + listOfNotNull(s.selectedWallId)).size
+        return s.withoutTools().survey(SurveyStep.OFF, IDLE_SUGGESTIONS).reply(
+            "Survey done: $walls wall(s), ${s.fixtures.size} fitting(s), ${s.zones.size} guessed zone(s), ${s.claims.size} note(s). " +
+                "Drill steps will warn you near any of them. Always check with a detector before drilling.",
+        )
+    }
+
+    // --- commands -----------------------------------------------------------------------------
+
+    private fun command(s: PlumbUiState, t: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState? {
+        fun run(vararg events: PlumbEvent): PlumbUiState = events.fold(s) { acc, e -> reduce(acc, e) }
+        fun runAndSay(vararg events: PlumbEvent): PlumbUiState = run(*events).let { it.reply(it.message) }
+
+        fixtureKind(t)?.let { kind -> return runAndSay(PlumbEvent.PickFixture(kind)) }
+
+        clearKinds(t)?.let { kinds ->
+            return when {
+                Regex("""\b(?:area|here|part|spot)\b""").containsMatchIn(t) -> runAndSay(PlumbEvent.MarkClear(kinds))
+                s.selectedWall == null -> s.reply("Tap the wall you mean first, then tell me again.")
+                else -> runAndSay(PlumbEvent.DeclareWallClear(kinds))
+            }
+        }
+        if (t.matches(MARK_CLEAR)) return runAndSay(PlumbEvent.MarkClear(ServiceKind.entries.toSet()))
+
+        Regex("""^(?:go to |switch to |open )?(scan|design|install)(?: mode)?$""").find(t)?.let { m ->
+            val mode = Mode.entries.first { it.name.equals(m.groupValues[1], ignoreCase = true) }
+            return runAndSay(PlumbEvent.SetMode(mode))
+        }
+
+        catalogItem(s, t)?.let { id -> return runAndSay(PlumbEvent.PickItem(id)) }
+
+        return when {
+            t.matches(STATUS) -> s.reply(status(s))
+            t.matches(HELP) -> s.reply(HELP_TEXT)
+            t.matches(Regex("""^(?:undo|remove (?:the )?last(?: fitting)?)$""")) -> runAndSay(PlumbEvent.RemoveLastFixture)
+            t.matches(Regex("""^(?:hide|stop showing) (?:the )?guess(?:es)?$""")) -> run(PlumbEvent.ShowGuesses(false)).reply("Guesses hidden.")
+            t.matches(Regex("""^show (?:the )?guess(?:es)?$""")) -> run(PlumbEvent.ShowGuesses(true)).reply(zoneSummary(s.zones, s.selectedWallId))
+            t.matches(Regex("""^(?:use )?(?:uk|british|bs 7671)(?: rules)?$""")) -> runAndSay(PlumbEvent.SetZoneRules(ZoneRules.BS_7671.id))
+            t.matches(Regex("""^(?:use )?(?:eu|european|german|din|italian)(?: rules)?$""")) -> runAndSay(PlumbEvent.SetZoneRules(ZoneRules.DIN_18015_3.id))
+            t.matches(Regex("""^(?:auto ?fill|fill (?:this |the )?wall)$""")) -> runAndSay(PlumbEvent.AutoFillWall)
+            t.matches(Regex("""^trace (?:a )?(?:water )?pipe$""")) -> runAndSay(PlumbEvent.PickService(ServiceKind.WATER))
+            t.matches(Regex("""^trace (?:a )?(?:power )?(?:cable|wire)$""")) -> runAndSay(PlumbEvent.PickService(ServiceKind.POWER))
+            t.matches(Regex("""^(?:next step|step done|done with (?:this|the) step)$""")) -> runAndSay(PlumbEvent.CompleteStep).let { it.reply(stepText(it)) }
+            t.matches(Regex("""^(?:previous step|go back|back)$""")) -> run(PlumbEvent.GoToStep(s.currentStep - 1)).let { it.reply(stepText(it)) }
+            t.matches(Regex("""^(?:restart|reset) (?:the )?steps$""")) -> run(PlumbEvent.ResetSteps).let { it.reply(stepText(it)) }
+            t.matches(Regex("""^(?:bring (?:the )?panels(?: here)?|come here)$""")) -> run(PlumbEvent.BringPanels).reply("Panels are in front of you.")
+            t.matches(Regex("""^follow me$""")) -> runAndSay(PlumbEvent.SetPanelsFollow(true))
+            t.matches(Regex("""^(?:stay|stay here|pin (?:the )?panels)$""")) -> runAndSay(PlumbEvent.SetPanelsFollow(false))
+            t.matches(Regex("""^(?:delete|remove) (?:this|the|it|unit|selected)(?: unit)?$""")) -> runAndSay(PlumbEvent.DeleteSelected)
+            t.matches(Regex("""^move (?:it )?left$""")) -> run(PlumbEvent.Nudge(-NUDGE_M)).reply("Moved 5 cm left.")
+            t.matches(Regex("""^move (?:it )?right$""")) -> run(PlumbEvent.Nudge(NUDGE_M)).reply("Moved 5 cm right.")
+            t.matches(Regex("""^(?:raise|move up)(?: it)?$""")) -> run(PlumbEvent.Raise(NUDGE_M)).reply("Raised 5 cm.")
+            t.matches(Regex("""^(?:lower|move down)(?: it)?$""")) -> run(PlumbEvent.Raise(-NUDGE_M)).reply("Lowered 5 cm.")
+            t.matches(Regex("""^(?:clear|delete) (?:the )?(?:layout|units|cabinets)$""")) -> runAndSay(PlumbEvent.ClearLayout)
+            t.matches(Regex("""^(?:clear|delete) (?:the )?(?:traced )?(?:services|traces)$""")) -> runAndSay(PlumbEvent.ClearServices)
+            t.matches(Regex("""^(?:clear|delete) (?:the )?(?:fittings|notes|infrastructure)$""")) -> runAndSay(PlumbEvent.ClearInfrastructure)
+            else -> null
+        }
+    }
+
+    private fun fixtureKind(t: String): FixtureKind? {
+        val words = t.removePrefix("add ").removePrefix("mark ").removePrefix("a ").removePrefix("an ").removePrefix("the ").trim()
+        return when {
+            words.matches(Regex("""(?:power )?(?:socket|outlet|plug)s?(?: here)?""")) -> FixtureKind.SOCKET
+            words.matches(Regex("""(?:light )?switch(?:es)?(?: here)?""")) -> FixtureKind.SWITCH
+            words.matches(Regex("""wall (?:light|lamp)s?(?: here)?""")) -> FixtureKind.WALL_LIGHT
+            words.matches(Regex("""(?:fuse ?box|consumer unit|breaker (?:box|panel)|distribution board)(?: here)?""")) -> FixtureKind.CONSUMER_UNIT
+            words.matches(Regex("""(?:sink|tap|faucet|basin)(?: or tap)?s?(?: here)?""")) -> FixtureKind.SINK
+            words.matches(Regex("""(?:toilet|wc)(?: here)?""")) -> FixtureKind.TOILET
+            words.matches(Regex("""(?:shower|bath|bathtub)(?: or bath)?(?: here)?""")) -> FixtureKind.SHOWER
+            words.matches(Regex("""(?:radiator|heater)s?(?: here)?""")) -> FixtureKind.RADIATOR
+            else -> null
+        }
+    }
+
+    /** "no pipes in this wall", "there are no cables behind here"… → the kinds said to be absent. */
+    private fun clearKinds(t: String): Set<ServiceKind>? {
+        if (!Regex("""\b(?:no|nothing|never|isn't|aren't|not any)\b""").containsMatchIn(t)) return null
+        val water = Regex("""\b(?:pipes?|water|plumbing|heating)\b""").containsMatchIn(t)
+        val power = Regex("""\b(?:cables?|wires?|wiring|power|electric(?:al|ity)?)\b""").containsMatchIn(t)
+        val nothing = Regex("""\bnothing\b""").containsMatchIn(t)
+        return when {
+            water && power -> ServiceKind.entries.toSet()
+            water -> setOf(ServiceKind.WATER)
+            power -> setOf(ServiceKind.POWER)
+            nothing -> ServiceKind.entries.toSet()
+            else -> null
+        }
+    }
+
+    private fun catalogItem(s: PlumbUiState, t: String): String? {
+        val name = t.removePrefix("add ").removePrefix("place ").removePrefix("a ").trim()
+        return s.catalog.firstOrNull { normalise(it.name) == name }?.id
+    }
+
+    private fun status(s: PlumbUiState): String {
+        val wall = s.selectedWall ?: return "No wall selected. ${s.room.walls.size} walls found; tap one to work on it."
+        val fittings = s.fixtures.count { it.wallId == wall.id }
+        return "Wall ${InstallPlanner.cm(wall.width)} × ${InstallPlanner.cm(wall.height)} cm: $fittings fitting(s), " +
+            "${s.services.count { it.wallId == wall.id }} traced service(s), ${s.units.count { it.wallId == wall.id }} unit(s). " +
+            zoneSummary(s.zones, wall.id)
+    }
+
+    private fun stepText(s: PlumbUiState): String = s.plan.steps.getOrNull(s.currentStep)?.let {
+        "Step ${it.index + 1} of ${s.plan.steps.size}: ${it.title}. ${it.detail}"
+    } ?: "No install steps yet. Add units in Design first."
+
+    // --- helpers ------------------------------------------------------------------------------
+
+    private fun PlumbUiState.withLine(line: AssistantLine): PlumbUiState =
+        copy(assistant = assistant.copy(transcript = (assistant.transcript + line).takeLast(MAX_LINES)))
+
+    private fun PlumbUiState.reply(text: String): PlumbUiState = withLine(AssistantLine(false, text))
+
+    private fun PlumbUiState.survey(step: SurveyStep, suggestions: List<String>): PlumbUiState =
+        copy(assistant = assistant.copy(step = step, suggestions = suggestions))
+
+    internal fun normalise(text: String): String =
+        text.lowercase().replace(Regex("""[^a-z0-9' ]"""), " ").replace(Regex("""\s+"""), " ").trim()
+            .removePrefix("please ").removePrefix("plumb ").removeSuffix(" please").trim()
+
+    private const val NUDGE_M = 0.05f
+    private val START = Regex("""^(?:find (?:the )?pipes and cables|start (?:the )?survey|i (?:have|don't have) no (?:map|plan)|i don't have a (?:map|plan)|survey (?:the |this )?room)$""")
+    private val STOP = Regex("""^(?:stop|stop (?:the )?survey|cancel)$""")
+    private val AT_WALL = Regex("""^(?:i'm at the wall|i am at the wall|here|ready|this one|this wall)$""")
+    private val DONE = Regex("""^(?:done|that's all|that's it|no more|none|none here|nothing|no)$""")
+    private val NEXT_WALL = Regex("""^(?:next wall|another wall)$""")
+    private val FINISH = Regex("""^(?:finish|finished|we're done|end survey)$""")
+    private val MARK_CLEAR = Regex("""^mark (?:a )?clear area$""")
+    private val STATUS = Regex("""^(?:what's in this wall|what is in this wall|status|where are the (?:pipes|cables))$""")
+    private val HELP = Regex("""^(?:help|what can i say|what can you do)$""")
+    private const val HELP_TEXT = "You can say: \"find pipes and cables\" to start a guided survey; \"socket\", \"switch\", \"sink\", \"radiator\" to mark fittings; " +
+        "\"no pipes in this wall\" or \"mark a clear area\" to tell me what you know; \"scan\", \"design\", \"install\"; \"add wall cabinet 60\"; " +
+        "\"fill this wall\"; \"next step\"; \"move left\", \"raise\", \"delete this\"; \"bring panels here\"; \"what's in this wall?\"."
+}

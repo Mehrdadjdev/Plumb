@@ -82,6 +82,7 @@ data class PlumbUiState(
     val pendingClearStart: Pair<String, WallPoint>? = null,
     val nextFixtureNumber: Int = 1,
     val nextClaimNumber: Int = 1,
+    val assistant: AssistantState = AssistantState(),
 ) {
     val selectedWall get() = room.surface(selectedWallId)
     val selectedItem get() = catalog.firstOrNull { it.id == selectedItemId }
@@ -124,13 +125,20 @@ sealed interface PlumbEvent {
     data object ClearInfrastructure : PlumbEvent
     data class SetZoneRules(val id: String) : PlumbEvent
     data class ShowGuesses(val show: Boolean) : PlumbEvent
+    /** Something the user said to the assistant: speech, typed text or a tapped suggestion. */
+    data class Say(val text: String) : PlumbEvent
     data class GoToStep(val index: Int) : PlumbEvent
     data object CompleteStep : PlumbEvent
     data object ResetSteps : PlumbEvent
 }
 
 /** Pure reducer: every UI rule lives here so it can be unit-tested without the SDK. */
-fun reduce(state: PlumbUiState, event: PlumbEvent): PlumbUiState = when (event) {
+fun reduce(state: PlumbUiState, event: PlumbEvent): PlumbUiState =
+    if (event is PlumbEvent.Say) Assistant.hear(state, event.text, ::reduce)
+    else Assistant.observe(state, reduceCore(state, event))
+
+private fun reduceCore(state: PlumbUiState, event: PlumbEvent): PlumbUiState = when (event) {
+    is PlumbEvent.Say -> state
     is PlumbEvent.PermissionResult ->
         if (event.granted) state.copy(scanStatus = ScanStatus.SCANNING, message = "Look around slowly so Plumb can find walls.")
         else state.copy(scanStatus = ScanStatus.NEEDS_PERMISSION, message = "Spatial data permission is needed to see your walls.")
