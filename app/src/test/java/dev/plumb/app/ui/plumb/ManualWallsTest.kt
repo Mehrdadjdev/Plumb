@@ -65,6 +65,18 @@ class ManualWallsTest {
     }
 
     @Test
+    fun closingTapThatLandsOnTheFirstWallStillClosesTheRoom() {
+        // On the headset the first corner sits at the base of the first wall, so the tap hits that wall.
+        val s = start.then(
+            PlumbEvent.LaunchFloor(Vec3(0f, 0.4f, 0f)), PlumbEvent.DrawWalls(true),
+            floor(-2f, -1.5f), floor(2f, -1.5f), floor(2f, 1.5f), floor(-2f, 1.5f),
+        ).withRoom()
+        val closed = s.then(PlumbEvent.TapWall(s.manualWalls.first().id, Vec3(-1.95f, 0.42f, -1.5f)))
+        assertEquals(4, closed.manualWalls.size)
+        assertFalse(closed.wallTool)
+    }
+
+    @Test
     fun undoAndTooShortTaps() {
         val s = start.then(PlumbEvent.LaunchFloor(Vec3(0f, 0.4f, 0f)), PlumbEvent.DrawWalls(true), floor(0f, 0f), floor(0.1f, 0f))
         assertTrue("a 10 cm wall is a slip, not a wall", s.manualWalls.isEmpty())

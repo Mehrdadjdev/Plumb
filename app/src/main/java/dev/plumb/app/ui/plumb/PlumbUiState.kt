@@ -258,7 +258,8 @@ private fun reduceCore(state: PlumbUiState, event: PlumbEvent): PlumbUiState = w
 }
 
 private fun tapWall(state: PlumbUiState, event: PlumbEvent.TapWall): PlumbUiState {
-    if (event.wallId == FLOOR_PAD_ID) return tapFloor(state, event.hit)
+    // While drawing walls, a tap on a wall (near its base, where corners are) still marks a corner.
+    if (event.wallId == FLOOR_PAD_ID || state.wallTool) return tapFloor(state, event.hit)
     val wall = state.room.surface(event.wallId) ?: return state
     tapInfra(state, wall, event.hit)?.let { return derive(it) }
     state.serviceTool?.takeIf { state.mode == Mode.DESIGN }?.let { return traceService(state, wall, it, event.hit) }

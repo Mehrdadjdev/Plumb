@@ -13,6 +13,7 @@ drill points and numbered steps exactly where the work happens.
 | Mode | On the wall | In the windows |
 |---|---|---|
 | **Scan** | Every detected wall outlined; doors/windows highlighted as keep-clear. Rounded corners drawn as curved runs, built-in shelf niches with their boards, full-height window walls | Live top-down floor plan; room stats (curved runs, glass walls, niches, shelves) |
+| **No room data?** | *Run room setup* opens the headset's room capture. Or *Draw walls by hand*: tap the floor at each corner and the walls appear (2.5 m high), ready for units and the install guide | "N (N by hand)" in the room stats; hand-drawn walls are saved with the layout |
 | **Design** | Tap a wall to place units. They snap to a 1 cm grid and standard heights, slide flush against neighbours, and turn red when they block a door/window, overlap, leave the wall or **run into real furniture** | Catalog, nudge/raise/delete, dimension label, bill of materials with totals |
 | **Hidden services** | Trace a water pipe or power cable in the wall with two taps; a keep-out band shows the 10 cm drilling clearance | Any fixing hole inside the band is flagged in Design and Install |
 | **What's in the wall** | Mark the sockets, switches, lights and taps you can see. Plumb guesses where cables (amber) and pipes (blue) probably run, from DIN 18015-3 or BS 7671 installation zones. Tell it what you know ("no pipes in this wall") and the guesses go; traced services stay | Fittings section with zone rules, a show/hide switch and a summary that never calls an empty wall safe |
@@ -66,6 +67,11 @@ adb shell am start -n dev.plumb.app/.platform.LaunchActivity
    Tap *No cables in this wall*: the assistant asks you to confirm for the whole wall. Tap *Yes*:
    the guesses disappear, a green note covers the wall and the cabinets turn back to normal
    (*Undo note* brings the guesses back). The emulator has no speech services, so *Talk* shows "No voice".
+
+9. **No room data** (custom background): `pico-cli emulator config set background <2:1 png>`, launch
+   Plumb: 0 walls. Tap *Draw walls by hand*, look down and tap the floor at four corners, then tap
+   the first corner again. Four walls appear; units and the install guide work on them. See
+   `docs/SCANNING.md` (why a headset may have no walls, and what Plumb does about it).
 
 Short sound cues confirm placements, warnings and finished steps.
 

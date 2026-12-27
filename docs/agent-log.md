@@ -123,3 +123,17 @@ official rules, real-headset testing and the final video edit.
   with tests (80): whole-wall notes need a yes, questions / bare "no" never count, "next wall" lets
   go of the wall, undo note, broken-tick marks for guessed holes, BS in-line bands, notes wait for
   their own wall, English voice, no speaking while listening, mic/recognition notices.
+
+## Dec 27 — rooms with no scan data
+
+- Problem: a real headset only reports walls the system room setup knows about; a custom emulator
+  background gives 0 walls. Plumb waited forever.
+- Research (sources in `docs/SCANNING.md`): no Spatial SDK API to request a scan; PICO's Room Capture
+  is a system app; a real-device Kotlin project opens it with `pui.action.roomcapture`.
+- Built: *Run room setup* (with a fallback notice), *Draw walls by hand* (floor-corner taps →
+  ordinary planes, saved with the layout), assistant commands, tests (89).
+- Emulator demo on a custom panorama (`research/plumb/manual-walls/`): 0 walls → 4 hand-drawn
+  walls → 3 units → install guide; walls restored after reinstall. Bug found: the closing tap hit
+  the first wall's collider; wall taps now count as floor taps while drawing.
+- Emulator background restored to `bedroom_day`.
+
