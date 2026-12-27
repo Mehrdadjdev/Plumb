@@ -195,6 +195,10 @@ class AssistantTest {
             is PlumbEvent.PickFixture -> "socket"
             PlumbEvent.RemoveLastFixture -> "undo"
             PlumbEvent.RemoveLastNote -> "remove the last note"
+            is PlumbEvent.DrawWalls -> "draw walls"
+            PlumbEvent.CloseRoom -> "close the room"
+            PlumbEvent.UndoManualWall -> "undo wall"
+            PlumbEvent.ClearManualWalls -> "clear hand drawn walls"
             is PlumbEvent.MarkClear -> "mark a clear area"
             is PlumbEvent.DeclareWallClear -> "no pipes in this wall"
             PlumbEvent.ClearInfrastructure -> "clear fittings"
@@ -203,13 +207,14 @@ class AssistantTest {
             // Need a pointed-at place or come from the platform, not from speech.
             is PlumbEvent.PermissionResult, is PlumbEvent.ScanStatusChanged, is PlumbEvent.RoomUpdated,
             is PlumbEvent.TapWall, is PlumbEvent.SelectWall, is PlumbEvent.SelectUnit,
-            is PlumbEvent.RestoreLayout, is PlumbEvent.Say -> null
+            is PlumbEvent.RestoreLayout, is PlumbEvent.Say, is PlumbEvent.LaunchFloor -> null
         }
         val samples = listOf(
             PlumbEvent.SetMode(Mode.DESIGN), PlumbEvent.PickItem("base60"), PlumbEvent.Nudge(0f), PlumbEvent.Raise(0f),
             PlumbEvent.DeleteSelected, PlumbEvent.ClearLayout, PlumbEvent.PickService(ServiceKind.WATER), PlumbEvent.ClearServices,
             PlumbEvent.AutoFillWall, PlumbEvent.SetPanelsFollow(true), PlumbEvent.BringPanels, PlumbEvent.GoToStep(0),
             PlumbEvent.CompleteStep, PlumbEvent.ResetSteps, PlumbEvent.PickFixture(FixtureKind.SOCKET), PlumbEvent.RemoveLastFixture, PlumbEvent.RemoveLastNote,
+            PlumbEvent.DrawWalls(true), PlumbEvent.CloseRoom, PlumbEvent.UndoManualWall, PlumbEvent.ClearManualWalls,
             PlumbEvent.MarkClear(emptySet()), PlumbEvent.DeclareWallClear(emptySet()), PlumbEvent.ClearInfrastructure,
             PlumbEvent.SetZoneRules("x"), PlumbEvent.ShowGuesses(false),
         )

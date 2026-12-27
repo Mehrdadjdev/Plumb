@@ -1,5 +1,9 @@
 package dev.plumb.app.ui.plumb.scene
 
+import dev.plumb.app.ui.plumb.drawFloorY
+
+import dev.plumb.app.ui.plumb.FLOOR_PAD_ID
+
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.DirectionalLightComponent
 import com.pico.spatial.core.ecs.DrawOrderGroup
@@ -79,6 +83,11 @@ internal class RoomScene : AutoCloseable {
     private val unitLayer = Entity().apply { setName("Plumb_Units") }
     private val markerLayer = Entity().apply { setName("Plumb_Markers") }
     private val occluderLayer = Entity().apply { setName("Plumb_Occluders") }
+    /** "Draw walls" tool: an invisible floor to tap on, plus the corners marked so far. */
+    private val floorLayer = Entity().apply { setName("Plumb_FloorPad") }
+    private var shownFloorKey: Any? = null
+    private var floorPad: Entity? = null
+    private val padShape by lazy { own(ShapeResource.createBox(Vector3(FLOOR_PAD_SIZE, FLOOR_PAD_THICKNESS, FLOOR_PAD_SIZE))) }
     /** One entity per environment-mesh anchor; replaced only when that anchor's mesh changes. */
     private val occluders = HashMap<String, Occluder>()
     private class Occluder(val entity: Entity, val mesh: MeshResource, val key: Int)
@@ -150,6 +159,7 @@ internal class RoomScene : AutoCloseable {
         tracking.addChild(roomLayer)
         tracking.addChild(unitLayer)
         tracking.addChild(markerLayer)
+        tracking.addChild(floorLayer)
         tracking.addChild(occluderLayer)
 
         val light = Entity().apply { setName("Plumb_KeyLight") }
@@ -202,7 +212,7 @@ internal class RoomScene : AutoCloseable {
     }
 
     /** Wall id if [e] is a tappable wall surface. */
-    fun wallIdOf(e: Entity?): String? = e?.let { wallByEntity[it] }
+    fun wallIdOf(e: Entity?): String? = e?.let { if (it == floorPad) FLOOR_PAD_ID else wallByEntity[it] }
 
     /** Unit id if [e] (or its parent chain) is a placed unit. */
     fun unitIdOf(e: Entity?): String? {
@@ -245,6 +255,38 @@ internal class RoomScene : AutoCloseable {
             rebuildMarkers(state)
             shownMarkersKey = markersKey
         }
+        val floorKey = listOf(state.wallTool, state.drawFloorY, state.launchFloor, state.firstCorner, state.lastCorner)
+        if (floorKey != shownFloorKey) {
+            rebuildFloorPad(state)
+            shownFloorKey = floorKey
+        }
+    }
+
+    private fun rebuildFloorPad(state: PlumbUiState) {
+        clear(floorLayer)
+        floorPad = null
+        if (!state.wallTool) return
+        val y = state.drawFloorY
+        val at = state.launchFloor ?: Vec3(0f, y, 0f)
+        val pad = Entity().apply { setName("FloorPad") }
+        floorLayer.addChild(pad)
+        transform(pad).setPosition(Vector3(at.x, y - FLOOR_PAD_THICKNESS / 2f, at.z))
+        pad.components.set(CollisionComponent(listOf(padShape), physics))
+        pad.components.set(InteractableComponent())
+        // A faint floor tint so the user sees where taps land.
+        box(pad, "FloorPadTint", Vector3(FLOOR_PAD_TINT, 0.002f, FLOOR_PAD_TINT), Vector3(0f, FLOOR_PAD_THICKNESS / 2f + 0.002f, 0f), wallTint)
+        floorPad = pad
+        state.firstCorner?.let { corner(it, "FirstCorner", 0.16f, clearEdge) }
+        state.lastCorner?.takeIf { it != state.firstCorner }?.let { corner(it, "LastCorner", 0.10f, drillWarn) }
+    }
+
+    private fun corner(p: Vec3, name: String, size: Float, m: Material) {
+        val e = Entity().apply { setName(name) }
+        floorLayer.addChild(e)
+        transform(e).setPosition(Vector3(p.x, p.y + 0.01f, p.z))
+        box(e, "${name}_Dot", Vector3(size, 0.01f, size), Vector3(0f, 0f, 0f), m)
+        box(e, "${name}_Post", Vector3(0.02f, 0.6f, 0.02f), Vector3(0f, 0.3f, 0f), m)
+        pulsing += e
     }
 
     /** Gentle pulse on the active install markers; call once per frame. */
@@ -704,3 +746,7 @@ internal class RoomScene : AutoCloseable {
     private fun transform(entity: Entity): TransformComponent =
         checkNotNull(entity.components.get<TransformComponent>()) { "Missing TransformComponent on " + entity.getName() }
 }
+
+private const val FLOOR_PAD_SIZE = 30f
+private const val FLOOR_PAD_THICKNESS = 0.02f
+private const val FLOOR_PAD_TINT = 12f

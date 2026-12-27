@@ -1,5 +1,7 @@
 package dev.plumb.app.ui.plumb
 
+import dev.plumb.app.domain.room.ManualRoom
+
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -55,7 +57,14 @@ class PlumbViewModel(
     val uiState: StateFlow<PlumbUiState> = _uiState.asStateFlow()
 
     init {
-        combine(roomScan.planes, roomScan.meshes, launchPoint) { planes, meshes, at -> Triple(planes, meshes, at) }
+        // Hand-drawn walls come back at once: they don't wait for a scan (there may never be one).
+        pendingRestore?.takeIf { it.manualWalls.isNotEmpty() }?.let { saved ->
+            _uiState.update { it.copy(manualWalls = saved.manualWalls, nextManualWallNumber = saved.nextManualWallNumber) }
+        }
+        val manualWalls = _uiState.map { it.manualWalls }.distinctUntilChanged()
+        combine(roomScan.planes, roomScan.meshes, launchPoint, manualWalls) { planes, meshes, at, manual ->
+            Triple(planes + ManualRoom.planes(manual, planes), meshes, at)
+        }
             .debounce(ROOM_DEBOUNCE_MS)
             .map { (planes, meshes, at) -> RoomBuilder.build(planes, meshes, listOfNotNull(at)) }
             .flowOn(Dispatchers.Default)
@@ -96,6 +105,7 @@ class PlumbViewModel(
      */
     fun onLaunchPoint(p: Vec3) {
         launchPoint.value = p
+        onEvent(PlumbEvent.LaunchFloor(p))
     }
 
     fun onEvent(event: PlumbEvent) {

@@ -115,6 +115,7 @@ private fun wallHeight(w: Surface, room: RoomModel): Float = (w.topY - room.floo
 internal fun PlumbUiState.withoutTools(): PlumbUiState = copy(
     selectedItemId = null, serviceTool = null, pendingServiceStart = null,
     fixtureTool = null, clearTool = null, pendingClearStart = null,
+    wallTool = false, firstCorner = null, lastCorner = null, cornerChain = 0,
 )
 
 internal fun kindsText(kinds: Set<ServiceKind>): String = when {

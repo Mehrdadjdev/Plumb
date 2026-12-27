@@ -1,5 +1,15 @@
 package dev.plumb.app.ui.plumb.components
 
+import androidx.compose.runtime.remember
+
+import androidx.compose.runtime.mutableStateOf
+
+import androidx.compose.runtime.setValue
+
+import androidx.compose.runtime.getValue
+
+import dev.plumb.app.domain.room.ManualWall
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,6 +55,7 @@ internal fun ControlPanel(
     voice: VoiceStatus = VoiceStatus.UNAVAILABLE,
     voiceNotice: String? = null,
     onTalk: () -> Unit = {},
+    onRoomSetup: () -> Boolean = { false },
 ) {
     val colors = PicoTheme.colorScheme
     val type = PicoTheme.typography
@@ -80,7 +91,7 @@ internal fun ControlPanel(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (state.mode) {
-                Mode.SCAN -> ScanSection(state, onRequestPermission)
+                Mode.SCAN -> ScanSection(state, onEvent, onRequestPermission, onRoomSetup)
                 Mode.DESIGN -> DesignSection(state, onEvent)
                 Mode.INSTALL -> InstallSection(state, onEvent)
             }
@@ -90,7 +101,7 @@ internal fun ControlPanel(
 }
 
 @Composable
-private fun ScanSection(state: PlumbUiState, onRequestPermission: () -> Unit) {
+private fun ScanSection(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit, onRequestPermission: () -> Unit, onRoomSetup: () -> Boolean) {
     val colors = PicoTheme.colorScheme
     val type = PicoTheme.typography
     if (state.scanStatus == ScanStatus.NEEDS_PERMISSION) {
@@ -99,7 +110,9 @@ private fun ScanSection(state: PlumbUiState, onRequestPermission: () -> Unit) {
         return
     }
     val room = state.room
-    Stat("Walls", room.walls.size.toString())
+    RoomSourceSection(state, onEvent, onRoomSetup)
+    val hand = room.walls.count { ManualWall.isManual(it.id) }
+    Stat("Walls", if (hand > 0) "${room.walls.size} ($hand by hand)" else room.walls.size.toString())
     Stat("Doors · Windows", "${room.count(SurfaceKind.DOOR)} · ${room.count(SurfaceKind.WINDOW)}")
     Stat("Furniture surfaces", room.count(SurfaceKind.FURNITURE).toString())
     Stat("Curved runs · Glass walls", "${room.curves.size} · ${room.walls.count { it.id.startsWith("glass-wall:") }}")
@@ -243,4 +256,45 @@ private fun Stat(label: String, value: String) {
         Text(label, style = type.bodyMedium, color = colors.labelSecondary)
         Text(value, style = type.bodyMedium, color = colors.labelPrimary)
     }
+}
+
+/**
+ * Where the walls come from. A headset only reports the room after its own room setup, and a
+ * custom background has no room at all, so offer both ways out: the system room setup, or
+ * drawing the walls by hand on the floor.
+ */
+@Composable
+private fun RoomSourceSection(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit, onRoomSetup: () -> Boolean) {
+    val colors = PicoTheme.colorScheme
+    val type = PicoTheme.typography
+    var notice by remember { mutableStateOf<String?>(null) }
+    val scanned = state.room.walls.count { !ManualWall.isManual(it.id) }
+    if (scanned == 0 && !state.wallTool) {
+        Text(
+            "No walls from the headset yet. If this room hasn't been set up on the headset, run its room setup and come back; " +
+                "the walls load by themselves. Or draw the walls by hand.",
+            style = type.bodyMediumMultiline, color = colors.labelSecondary,
+        )
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = {
+                notice = if (onRoomSetup()) "Room setup opened. Scan the room there, then come back: the walls load by themselves."
+                else "Room setup isn't available from here. Open it from the headset's settings, or draw the walls by hand."
+            },
+            size = ButtonDefaults.Regular, modifier = Modifier.weight(1f),
+        ) { Text("Run room setup") }
+        ToggleButton(checked = state.wallTool, onCheckedChange = { onEvent(PlumbEvent.DrawWalls(it)) }, modifier = Modifier.weight(1f)) {
+            Text(if (state.wallTool) "Stop drawing" else "Draw walls by hand")
+        }
+    }
+    if (state.wallTool) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onEvent(PlumbEvent.CloseRoom) }, enabled = state.cornerChain >= 2, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Close room") }
+            Button(onClick = { onEvent(PlumbEvent.UndoManualWall) }, enabled = state.manualWalls.isNotEmpty(), size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Undo wall") }
+        }
+    } else if (state.manualWalls.isNotEmpty()) {
+        Button(onClick = { onEvent(PlumbEvent.ClearManualWalls) }, size = ButtonDefaults.Regular) { Text("Remove hand-drawn walls") }
+    }
+    notice?.let { Text(it, style = type.bodySmall, color = colors.labelSecondary) }
 }

@@ -214,6 +214,11 @@ object Assistant {
             t.matches(Regex("""^(?:undo note|remove (?:the )?(?:last )?note|take back (?:the|that) note|forget (?:that|the) note)$""")) -> runAndSay(PlumbEvent.RemoveLastNote)
             t.matches(Regex("""^(?:undo|undo that|remove (?:the )?last(?: fitting)?)$""")) ->
                 runAndSay(if (s.infraHistory.lastOrNull()?.let { id -> s.claims.any { it.id == id } } == true) PlumbEvent.RemoveLastNote else PlumbEvent.RemoveLastFixture)
+            t.matches(Regex("""^(?:draw|mark|add) (?:the )?walls(?: by hand)?$""")) -> runAndSay(PlumbEvent.DrawWalls(true))
+            t.matches(Regex("""^stop drawing(?: walls)?$""")) -> runAndSay(PlumbEvent.DrawWalls(false))
+            t.matches(Regex("""^close (?:the )?room$""")) -> runAndSay(PlumbEvent.CloseRoom)
+            t.matches(Regex("""^(?:undo|remove) (?:the )?(?:last )?wall$""")) -> runAndSay(PlumbEvent.UndoManualWall)
+            t.matches(Regex("""^(?:clear|remove|delete) (?:the )?(?:hand ?drawn |drawn )?walls$""")) -> runAndSay(PlumbEvent.ClearManualWalls)
             t.matches(Regex("""^(?:hide|stop showing) (?:the )?guess(?:es)?$""")) -> run(PlumbEvent.ShowGuesses(false)).reply("Guesses hidden.")
             t.matches(Regex("""^show (?:the )?guess(?:es)?$""")) -> run(PlumbEvent.ShowGuesses(true)).reply(zoneSummary(s.zones, s.selectedWallId))
             t.matches(Regex("""^(?:use )?(?:uk|british|bs 7671)(?: rules)?$""")) -> runAndSay(PlumbEvent.SetZoneRules(ZoneRules.BS_7671.id))
@@ -326,5 +331,5 @@ object Assistant {
     private val HELP = Regex("""^(?:help|what can i say|what can you do)$""")
     private const val HELP_TEXT = "You can say: \"find pipes and cables\" to start a guided survey; \"socket\", \"switch\", \"sink\", \"radiator\" to mark fittings; " +
         "\"no pipes in this wall\" or \"mark a clear area\" to tell me what you know; \"scan\", \"design\", \"install\"; \"add wall cabinet 60\"; " +
-        "\"fill this wall\"; \"next step\"; \"move left\", \"raise\", \"delete this\"; \"bring panels here\"; \"what's in this wall?\"."
+        "\"fill this wall\"; \"draw walls\" when the headset found none; \"next step\"; \"move left\", \"raise\", \"delete this\"; \"bring panels here\"; \"what's in this wall?\"."
 }

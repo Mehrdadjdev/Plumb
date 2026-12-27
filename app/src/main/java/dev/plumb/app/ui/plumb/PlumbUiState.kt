@@ -1,5 +1,7 @@
 package dev.plumb.app.ui.plumb
 
+import dev.plumb.app.domain.room.ManualWall
+
 import dev.plumb.app.data.room.ScanStatus
 import dev.plumb.app.domain.geom.Vec3
 import dev.plumb.app.domain.infra.ClearClaim
@@ -73,6 +75,17 @@ data class PlumbUiState(
     val parkedClaims: List<ClearClaim> = emptyList(),
     /** Ids of fittings and notes in the order they were added, so "undo" takes back the latest. Not saved. */
     val infraHistory: List<String> = emptyList(),
+    /** Walls marked by hand on the floor (see [ManualWall]); merged into the room by the ViewModel. */
+    val manualWalls: List<ManualWall> = emptyList(),
+    val nextManualWallNumber: Int = 1,
+    /** "Draw walls" tool: floor taps mark wall corners. */
+    val wallTool: Boolean = false,
+    val firstCorner: Vec3? = null,
+    val lastCorner: Vec3? = null,
+    /** Walls added since [firstCorner], to know when the room can be closed. */
+    val cornerChain: Int = 0,
+    /** Floor point under the user at launch (Stage origin in tracking space). */
+    val launchFloor: Vec3? = null,
     /** Where pipes and cables probably run, guessed from [fixtures] minus [claims]. Derived. */
     val zones: List<InferredZone> = emptyList(),
     val zoneRules: ZoneRules = ZoneRules.DIN_18015_3,
@@ -127,6 +140,14 @@ sealed interface PlumbEvent {
     /** The whole of [wallId] (default: the selected wall) carries none of [kinds]. */
     data class DeclareWallClear(val kinds: Set<ServiceKind>, val wallId: String? = null) : PlumbEvent
     data object ClearInfrastructure : PlumbEvent
+    /** Turns the "draw walls by hand" tool on or off. */
+    data class DrawWalls(val on: Boolean) : PlumbEvent
+    /** Joins the last corner back to the first. */
+    data object CloseRoom : PlumbEvent
+    data object UndoManualWall : PlumbEvent
+    data object ClearManualWalls : PlumbEvent
+    /** Platform: where the floor is under the user at launch. */
+    data class LaunchFloor(val at: Vec3) : PlumbEvent
     data class SetZoneRules(val id: String) : PlumbEvent
     data class ShowGuesses(val show: Boolean) : PlumbEvent
     /** Something the user said to the assistant: speech, typed text or a tapped suggestion. */
@@ -199,6 +220,9 @@ private fun reduceCore(state: PlumbUiState, event: PlumbEvent): PlumbUiState = w
     // Full derive, not just the zones: drill warnings and conflicts must follow every fitting or note at once.
     PlumbEvent.ClearInfrastructure, is PlumbEvent.SetZoneRules, is PlumbEvent.ShowGuesses -> reduceInfra(state, event)?.let(::derive) ?: state
 
+    is PlumbEvent.DrawWalls, PlumbEvent.CloseRoom, PlumbEvent.UndoManualWall, PlumbEvent.ClearManualWalls,
+    is PlumbEvent.LaunchFloor -> reduceManualWalls(state, event) ?: state
+
     PlumbEvent.ClearServices -> derive(state.copy(services = emptyList(), parkedServices = emptyList(), pendingServiceStart = null, message = "Hidden services cleared."))
 
     is PlumbEvent.TapWall -> tapWall(state, event)
@@ -234,6 +258,7 @@ private fun reduceCore(state: PlumbUiState, event: PlumbEvent): PlumbUiState = w
 }
 
 private fun tapWall(state: PlumbUiState, event: PlumbEvent.TapWall): PlumbUiState {
+    if (event.wallId == FLOOR_PAD_ID) return tapFloor(state, event.hit)
     val wall = state.room.surface(event.wallId) ?: return state
     tapInfra(state, wall, event.hit)?.let { return derive(it) }
     state.serviceTool?.takeIf { state.mode == Mode.DESIGN }?.let { return traceService(state, wall, it, event.hit) }
@@ -399,7 +424,10 @@ fun PlumbUiState.toSaved(): SavedLayout {
     val claims = claims + parkedClaims
     val ids = (units.map { it.wallId } + services.map { it.wallId } + fixtures.map { it.wallId } + claims.map { it.wallId }).toSet()
     val walls = ids.mapNotNull { id -> (room.surface(id)?.let { WallSignature.of(it) } ?: wallSignatures[id])?.let { id to it } }.toMap()
-    return SavedLayout(units, services, nextUnitNumber, nextServiceNumber, walls, fixtures, claims, nextFixtureNumber, nextClaimNumber, zoneRules.id)
+    return SavedLayout(
+        units, services, nextUnitNumber, nextServiceNumber, walls, fixtures, claims, nextFixtureNumber, nextClaimNumber, zoneRules.id,
+        manualWalls = manualWalls, nextManualWallNumber = nextManualWallNumber,
+    )
 }
 
 private fun traceService(state: PlumbUiState, wall: Surface, kind: ServiceKind, hit: Vec3): PlumbUiState {

@@ -1,5 +1,7 @@
 package dev.plumb.app.ui.plumb
 
+import dev.plumb.app.platform.room.RoomSetupLauncher
+
 import android.content.pm.PackageManager
 import android.util.Log
 import android.Manifest
@@ -232,7 +234,9 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
         attachments = {
             AttachmentPanel(id = CONTROL_ID, size = controlSize) {
                 PicoTheme {
-                    ControlPanel(uiState, viewModel::onEvent, onRequestPermission = { permission.launch(SPATIAL_DATA) }, voice = voiceStatus, voiceNotice = voiceNotice, onTalk = onTalk)
+                    ControlPanel(uiState, viewModel::onEvent, onRequestPermission = { permission.launch(SPATIAL_DATA) }, voice = voiceStatus, voiceNotice = voiceNotice, onTalk = onTalk,
+                        onRoomSetup = { RoomSetupLauncher.open(context) },
+                    )
                 }
             }
             AttachmentPanel(id = PLAN_ID, size = planSize) { PicoTheme { PlanPanel(uiState) } }
@@ -278,7 +282,7 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
             scene = created
             val origin = created.tracking.convertPositionFrom(Vector3(0f, 0f, 0f), created.root)
             viewModel.onLaunchPoint(Vec3(origin.x, origin.y, origin.z))
-            Log.i(TAG, "SCENE_READY launchPoint=(${origin.x}, ${origin.z})")
+            Log.i(TAG, "SCENE_READY launchPoint=(${origin.x}, ${origin.y}, ${origin.z})")
             runCatching {
                 val chip = checkNotNull(attachments.entity(CHIP_ID)) { "Recall chip attachment missing" }
                 chip.components.set(AccessibilityComponent(label = "Bring panels here", value = "Moves the Plumb panels in front of you"))

@@ -1,5 +1,9 @@
 package dev.plumb.app.domain.model
 
+import dev.plumb.app.domain.geom.Vec3
+
+import dev.plumb.app.domain.room.ManualWall
+
 import dev.plumb.app.domain.infra.ClearClaim
 import dev.plumb.app.domain.infra.Fixture
 import dev.plumb.app.domain.infra.FixtureKind
@@ -33,8 +37,10 @@ data class SavedLayout(
     val nextFixtureNumber: Int = 1,
     val nextClaimNumber: Int = 1,
     val zoneRulesId: String? = null,
+    val manualWalls: List<ManualWall> = emptyList(),
+    val nextManualWallNumber: Int = 1,
 ) {
-    val isEmpty: Boolean get() = units.isEmpty() && services.isEmpty() && fixtures.isEmpty() && claims.isEmpty()
+    val isEmpty: Boolean get() = units.isEmpty() && services.isEmpty() && fixtures.isEmpty() && claims.isEmpty() && manualWalls.isEmpty()
 
     /** Line-based text format (no JSON dependency, so it is unit-testable on the JVM). */
     fun encode(): String = buildString {
@@ -47,6 +53,8 @@ data class SavedLayout(
         }
         appendLine("n|$nextFixtureNumber|$nextClaimNumber")
         zoneRulesId?.let { appendLine("r|$it") }
+        manualWalls.forEach { appendLine("h|${it.id}|${it.a.x}|${it.a.y}|${it.a.z}|${it.b.x}|${it.b.y}|${it.b.z}|${it.height}") }
+        if (manualWalls.isNotEmpty()) appendLine("hn|$nextManualWallNumber")
         walls.toSortedMap().forEach { (id, sig) -> appendLine("w|$id|${sig.width}|${sig.height}") }
     }
 
@@ -65,6 +73,8 @@ data class SavedLayout(
                 var nextFixture = 1
                 var nextClaim = 1
                 var rules: String? = null
+                val manual = mutableListOf<ManualWall>()
+                var nextManual = 1
                 lines.drop(1).map { it.split('|') }.forEach { f ->
                     when (f[0]) {
                         "u" -> units += SavedUnit(f[1], f[2], f[3], f[4].toFloat(), f[5].toFloat())
@@ -84,9 +94,13 @@ data class SavedLayout(
                         }.getOrNull()?.let { claims += it }
                         "n" -> { nextFixture = f[1].toInt(); nextClaim = f[2].toInt() }
                         "r" -> rules = f[1]
+                        "h" -> runCatching {
+                            ManualWall(f[1], Vec3(f[2].toFloat(), f[3].toFloat(), f[4].toFloat()), Vec3(f[5].toFloat(), f[6].toFloat(), f[7].toFloat()), f[8].toFloat())
+                        }.getOrNull()?.let { manual += it }
+                        "hn" -> nextManual = f[1].toInt()
                     }
                 }
-                SavedLayout(units, services, head[2].toInt(), head[3].toInt(), walls, fixtures, claims, nextFixture, nextClaim, rules)
+                SavedLayout(units, services, head[2].toInt(), head[3].toInt(), walls, fixtures, claims, nextFixture, nextClaim, rules, manual, nextManual)
             }.getOrNull()
         }
     }
