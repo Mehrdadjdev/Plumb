@@ -15,14 +15,19 @@ drill points and numbered steps exactly where the work happens.
 | **Scan** | Every detected wall outlined; doors/windows highlighted as keep-clear. Rounded corners drawn as curved runs, built-in shelf niches with their boards, full-height window walls | Live top-down floor plan; room stats (curved runs, glass walls, niches, shelves) |
 | **Design** | Tap a wall to place units. They snap to a 1 cm grid and standard heights, slide flush against neighbours, and turn red when they block a door/window, overlap, leave the wall or **run into real furniture** | Catalog, nudge/raise/delete, dimension label, bill of materials with totals |
 | **Hidden services** | Trace a water pipe or power cable in the wall with two taps; a keep-out band shows the 10 cm drilling clearance | Any fixing hole inside the band is flagged in Design and Install |
+| **What's in the wall** | Mark the sockets, switches, lights and taps you can see. Plumb guesses where cables (amber) and pipes (blue) probably run, from DIN 18015-3 or BS 7671 installation zones. Tell it what you know ("no pipes in this wall") and the guesses go; traced services stay | Fittings section with zone rules, a show/hide switch and a summary that never calls an empty wall safe |
+| **Assistant** | Guided survey for a room with no plans: it asks you to pick a wall, show it the power and water fittings, then correct its guesses | Assistant card: reply, suggestion buttons, text box and Talk (on-device speech where the headset has it) |
 | **Auto-fill** | One tap lays out base and wall cabinets on the selected wall, skipping openings, furniture and traced services. If a cable runs along the fixing line, the wall row moves up or down to clear it | Message says how many fit, the run length and any height change |
-| **Install** | Green laser level lines, pulsing red drill marks (amber frame = too close to a pipe/cable), ghosted units | Numbered steps with "Mark step done" |
+| **Install** | Green laser level lines, pulsing red drill marks (amber frame = too close to a traced pipe/cable; dim pulsing amber = inside a *guessed* zone), ghosted units | Numbered steps with "Mark step done" |
 
 The layout is saved on the device and restored on the same walls at the next launch. If tracking
 re-localises and a wall comes back under a new id, its items move to the matching wall (same size);
 until then they wait, saved, instead of floating where the wall used to be.
 
 Real furniture hides the virtual units behind it (mesh-based occlusion, see `docs/OCCLUSION.md`).
+
+Guessed zones are guesses, not measurements: rules, sources, provenance and privacy are in
+`docs/INFRASTRUCTURE.md`. Always check with a detector before drilling.
 
 The two windows open in front of you. A small **Bring panels here** chip stays low in your view and
 calls them back after you turn or walk away; **Follow me** keeps them in view all the time.
@@ -55,6 +60,11 @@ adb shell am start -n dev.plumb.app/.platform.LaunchActivity
    runs near the standard fixing height, the wall row moves up or down (the message says
    by how much) so that every hole stays clear of it.
 7. Close and relaunch: the layout comes back on the same wall.
+8. **Assistant**: in the Assistant card tap *Find pipes and cables*, then *This wall*. Tap a
+   point on the wall (a socket), then *Switch* and tap another point; tap *Done* twice (no water
+   fittings). The wall shows amber cable zones and the cabinets over them turn a caution colour.
+   Tap *No cables in this wall*: the guesses disappear, a green note covers the wall and the
+   cabinets turn back to normal. The emulator has no speech services, so *Talk* shows "No voice".
 
 Short sound cues confirm placements, warnings and finished steps.
 
@@ -73,7 +83,10 @@ but tapping walls with injected eye-hand input in the emulator is unverified.
   tracking space; hits land within the collider's 2 cm half-thickness of the real wall.
 - Architecture: SDK-free domain (`geom`, `room`, `layout`, `install`, `model`) with
   unit tests; a pure reducer for all UI rules; one scene class that owns every Entity.
-- Verification: 48 unit tests (including replays of the emulator room's real planes + mesh and of the re-localisation bug), the PICO app validator, accessibility project/runtime
+- Infrastructure: SDK-free `domain/infra` (fittings, zone rules, inference) and a rule-based
+  assistant reducer (`ui/plumb/Assistant.kt`); speech through Android `SpeechRecognizer` /
+  `TextToSpeech` only, no network code.
+- Verification: 75 unit tests (including replays of the emulator room's real planes + mesh and of the re-localisation bug), the PICO app validator, accessibility project/runtime
   audits, and `tools/demo-flow.sh`, which drives the whole flow on the emulator with
   PICO CLI and saves screenshots.
 

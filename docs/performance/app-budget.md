@@ -27,6 +27,12 @@ Status: emulator only; no real-device FPS measured yet (run `pico-app-performanc
 - All virtual materials render in the transparent pass (opacity 1, depth write) so draw-order groups apply: no early-Z for those meshes (units, markers, overlays; ~200 entities).
 - Device measurement still required (`pico-app-performance-check`).
 
+## Infrastructure load (added Dec 27)
+- Guessed zones: per zone a parent, one fill quad and 8 bracket bars (10 entities); typical wall 5–10 zones ≈ 100 entities. Fixtures 2–3 each, notes 10 each. Drawn only in Design/Install, rebuilt on state change (markers key), no per-frame work except the existing marker pulse.
+- Six extra shared unlit materials (3 tint tiers × 2 kinds, edges) and one caution PBR.
+- Voice: SpeechRecognizer/TTS only while talking or speaking; nothing when unavailable.
+- If many walls are surveyed (> ~20 zones visible), hide guesses on unselected walls first.
+
 ## Budget for follow-up increments
 - Keep Entities < 400 and draw calls proportional; reuse the shared box mesh and materials.
 - No per-frame Compose state writes; animation goes frame loop → ECS transforms.

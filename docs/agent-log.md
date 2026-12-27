@@ -104,3 +104,15 @@ official rules, real-headset testing and the final video edit.
   background <png>` displays as passthrough, but Plumb then sees 0 planes and 0 mesh anchors
   (`ROOM walls=0`, `mesh resync anchors=0`). Only the built-in presets come with room geometry.
   A custom panorama is a backdrop and cannot be used to test scanning.
+
+## Dec 27 — what is inside the wall, and the assistant
+
+- New: hand-marked fittings → guessed cable/pipe zones (DIN 18015-3 / BS 7671, sources in
+  `docs/INFRASTRUCTURE.md`), user notes that remove guesses, drill warnings for holes in guessed
+  zones, and a rule-based assistant with a guided wall survey (text, buttons, on-device voice).
+- Emulator run (`research/plumb/infra/`): survey → socket + switch tapped on the back wall →
+  7 cable zones drawn → "No cables in this wall" → 0 zones, green note.
+- Bug found on the emulator: after the correction the cabinets kept the caution colour. Infra
+  events refreshed the zones but not the install plan. Fixed (results go through `derive`) with a
+  regression test that also covers the reverse case (a new fitting must flag existing holes).
+- Emulator: no speech recognizer or TTS, so voice is untested. Eye-hand taps hit the view centre.
