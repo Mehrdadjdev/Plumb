@@ -137,3 +137,13 @@ official rules, real-headset testing and the final video edit.
   the first wall's collider; wall taps now count as floor taps while drawing.
 - Emulator background restored to `bedroom_day`.
 
+## Dec 27 — Claude command understanding
+
+- No Claude speech API exists (checked platform.claude.com feature list). Built Claude as an
+  interpreter in front of the rule-based assistant: unknown sentences → one strict tool call with an
+  enum of the assistant's own commands → run through the assistant (confirmations kept).
+- Anthropic Java SDK 3.24.0 on Android: compiles, and on the emulator with an invalid key it sent the
+  request and handled the 401 (screenshot in `research/plumb/claude-commands/`). No real key yet.
+- Debug-only `dev.plumb.app.debug.SAY` broadcast + `scripts/say.sh` to test without a microphone.
+- 99 tests.
+

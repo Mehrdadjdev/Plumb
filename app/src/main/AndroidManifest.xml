@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Claude command understanding (only used when an API key is configured at build time). -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="com.picovr.permission.SPATIAL_DATA" />
     <!-- Voice commands for the assistant; requested only when the user taps Talk. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

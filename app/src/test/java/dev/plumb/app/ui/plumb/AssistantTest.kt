@@ -207,7 +207,8 @@ class AssistantTest {
             // Need a pointed-at place or come from the platform, not from speech.
             is PlumbEvent.PermissionResult, is PlumbEvent.ScanStatusChanged, is PlumbEvent.RoomUpdated,
             is PlumbEvent.TapWall, is PlumbEvent.SelectWall, is PlumbEvent.SelectUnit,
-            is PlumbEvent.RestoreLayout, is PlumbEvent.Say, is PlumbEvent.LaunchFloor, is PlumbEvent.NudgeFloor -> null
+            is PlumbEvent.RestoreLayout, is PlumbEvent.Say, is PlumbEvent.LaunchFloor, is PlumbEvent.NudgeFloor,
+            is PlumbEvent.Interpreted, is PlumbEvent.SetSmart -> null
         }
         val samples = listOf(
             PlumbEvent.SetMode(Mode.DESIGN), PlumbEvent.PickItem("base60"), PlumbEvent.Nudge(0f), PlumbEvent.Raise(0f),

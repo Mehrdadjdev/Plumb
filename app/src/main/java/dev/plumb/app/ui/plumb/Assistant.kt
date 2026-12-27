@@ -23,6 +23,10 @@ data class AssistantState(
     val surveyedWalls: Set<String> = emptySet(),
     /** A whole-wall "no pipes" waiting for a yes: it removes guesses, so it is never applied on a loose match. */
     val pendingWallClear: PendingWallClear? = null,
+    /** Claude is available to interpret what the rules don't understand. */
+    val smart: Boolean = false,
+    /** What the user said that is with Claude right now; its answer is applied only if this still matches. */
+    val thinkingAbout: String? = null,
 ) {
     val lastReply: String? get() = transcript.lastOrNull { !it.fromUser }?.text
 }
@@ -46,7 +50,40 @@ object Assistant {
 
     /** The user said (or tapped) [text]. Applies what it asks for and adds the reply. */
     fun hear(state: PlumbUiState, text: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState {
-        val heard = state.withLine(AssistantLine(true, text.trim()))
+        // A new utterance supersedes one still with Claude.
+        val heard = state.copy(assistant = state.assistant.copy(thinkingAbout = null)).withLine(AssistantLine(true, text.trim()))
+        return respond(heard, text, reduce, allowModel = true)
+    }
+
+    /**
+     * Applies Claude's reading of [heard]: its reply, then each command as if the user had said it
+     * (without echoing it), so confirmations and refusals work exactly as for typed commands.
+     */
+    fun applyInterpretation(
+        state: PlumbUiState,
+        heard: String,
+        result: Interpretation,
+        reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState,
+    ): PlumbUiState {
+        if (state.assistant.thinkingAbout != heard) return state // stale: the user has said something else since
+        val waiting = state.assistant.transcript.lastOrNull()?.takeIf { !it.fromUser && it.text == THINKING }
+        val base = state.copy(
+            assistant = state.assistant.copy(
+                thinkingAbout = null,
+                transcript = if (waiting != null) state.assistant.transcript.dropLast(1) else state.assistant.transcript,
+            ),
+        )
+        if (result.error != null) {
+            return base.reply("I couldn't ask Claude (${result.error}). Try a short command such as \"socket\" or \"help\".")
+        }
+        val commands = ClaudeCommands.sanitise(base, result.commands)
+        var s = result.reply?.takeIf { it.isNotBlank() }?.let { base.reply(it.trim()) } ?: base
+        commands.forEach { c -> s = respond(s, c, reduce, allowModel = false) }
+        if (commands.isEmpty() && result.reply.isNullOrBlank()) s = s.reply(FALLBACK)
+        return s
+    }
+
+    private fun respond(heard: PlumbUiState, text: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState, allowModel: Boolean): PlumbUiState {
         val t = normalise(text)
         if (t.isEmpty()) return heard
         heard.assistant.pendingWallClear?.let { p ->
@@ -54,16 +91,19 @@ object Assistant {
             return when {
                 t.matches(YES) -> confirmWallClear(open, p, reduce)
                 t.matches(NO) -> open.reply("Okay, nothing changed. The guesses stay.")
-                else -> understand(open, text, t, reduce)
+                else -> understand(open, text, t, reduce, allowModel)
             }
         }
-        return understand(heard, text, t, reduce)
+        return understand(heard, text, t, reduce, allowModel)
     }
 
-    private fun understand(s: PlumbUiState, raw: String, t: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState {
+    private fun understand(s: PlumbUiState, raw: String, t: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState, allowModel: Boolean): PlumbUiState {
         survey(s, t, reduce)?.let { return it }
         command(s, raw, t, reduce)?.let { return it }
-        return s.reply("I didn't catch that. Try \"socket\", \"no pipes in this wall\", \"next step\" or \"help\".")
+        if (allowModel && s.assistant.smart) {
+            return s.reply(THINKING).let { it.copy(assistant = it.assistant.copy(thinkingAbout = raw.trim())) }
+        }
+        return s.reply(FALLBACK)
     }
 
     private fun askWallClear(s: PlumbUiState, kinds: Set<ServiceKind>): PlumbUiState {
@@ -316,6 +356,8 @@ object Assistant {
             .removePrefix("please ").removePrefix("plumb ").removeSuffix(" please").trim()
 
     private const val NUDGE_M = 0.05f
+    const val THINKING = "One moment…"
+    private const val FALLBACK = "I didn't catch that. Try \"socket\", \"no pipes in this wall\", \"next step\" or \"help\"."
     private val START = Regex("""^(?:find (?:the )?pipes and cables|start (?:the )?survey|i (?:have|don't have) no (?:map|plan)|i don't have a (?:map|plan)|survey (?:the |this )?room)$""")
     private val STOP = Regex("""^(?:stop|stop (?:the )?survey|cancel)$""")
     private val AT_WALL = Regex("""^(?:i'm at the wall|i am at the wall|here|ready|this one|this wall)$""")

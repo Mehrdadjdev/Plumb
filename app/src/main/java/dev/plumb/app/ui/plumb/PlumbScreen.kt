@@ -1,5 +1,7 @@
 package dev.plumb.app.ui.plumb
 
+import dev.plumb.app.platform.ai.DebugSayReceiver
+
 import dev.plumb.app.platform.room.RoomSetupLauncher
 
 import android.content.pm.PackageManager
@@ -139,6 +141,12 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
             scene?.close()
             scene = null
         }
+    }
+
+    // Debug builds: `adb shell am broadcast -a dev.plumb.app.debug.SAY --es text "..."` acts as speech.
+    DisposableEffect(Unit) {
+        val unregister = DebugSayReceiver.register(context) { viewModel.onEvent(PlumbEvent.Say(it)) }
+        onDispose { unregister() }
     }
 
     // Assistant voice: optional. Replies are read aloud when a TTS engine exists.

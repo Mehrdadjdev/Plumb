@@ -46,7 +46,10 @@ internal fun AssistantCard(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("Assistant", style = type.labelMedium, color = colors.labelTertiary)
+        Text(
+            if (assistant.smart) "Assistant · understands free speech (Claude)" else "Assistant",
+            style = type.labelMedium, color = colors.labelTertiary,
+        )
         Text(
             assistant.lastReply ?: "Say \"find pipes and cables\" and I'll guide you round the room.",
             style = type.bodyMediumMultiline, color = colors.labelPrimary,

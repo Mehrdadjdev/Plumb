@@ -156,6 +156,10 @@ sealed interface PlumbEvent {
     data class ShowGuesses(val show: Boolean) : PlumbEvent
     /** Something the user said to the assistant: speech, typed text or a tapped suggestion. */
     data class Say(val text: String) : PlumbEvent
+    /** Platform: Claude's reading of [heard] (see [ClaudeCommands]). */
+    data class Interpreted(val heard: String, val result: Interpretation) : PlumbEvent
+    /** Platform: whether Claude is available to interpret free speech. */
+    data class SetSmart(val on: Boolean) : PlumbEvent
     data class GoToStep(val index: Int) : PlumbEvent
     data object CompleteStep : PlumbEvent
     data object ResetSteps : PlumbEvent
@@ -164,10 +168,12 @@ sealed interface PlumbEvent {
 /** Pure reducer: every UI rule lives here so it can be unit-tested without the SDK. */
 fun reduce(state: PlumbUiState, event: PlumbEvent): PlumbUiState =
     if (event is PlumbEvent.Say) Assistant.hear(state, event.text, ::reduce)
+    else if (event is PlumbEvent.Interpreted) Assistant.applyInterpretation(state, event.heard, event.result, ::reduce)
+    else if (event is PlumbEvent.SetSmart) state.copy(assistant = state.assistant.copy(smart = event.on))
     else Assistant.observe(state, reduceCore(state, event))
 
 private fun reduceCore(state: PlumbUiState, event: PlumbEvent): PlumbUiState = when (event) {
-    is PlumbEvent.Say -> state
+    is PlumbEvent.Say, is PlumbEvent.Interpreted, is PlumbEvent.SetSmart -> state
     is PlumbEvent.PermissionResult ->
         if (event.granted) state.copy(scanStatus = ScanStatus.SCANNING, message = "Look around slowly so Plumb can find walls.")
         else state.copy(scanStatus = ScanStatus.NEEDS_PERMISSION, message = "Spatial data permission is needed to see your walls.")

@@ -8,8 +8,8 @@
       "kind": "entity",
       "source": {
         "file": "app/src/main/java/dev/plumb/app/ui/plumb/PlumbScreen.kt",
-        "line": 255,
-        "endLine": 255,
+        "line": 263,
+        "endLine": 263,
         "symbol": "PlumbScreen"
       },
       "semanticId": "plumb.control_panel",
@@ -34,8 +34,8 @@
       "kind": "entity",
       "source": {
         "file": "app/src/main/java/dev/plumb/app/ui/plumb/PlumbScreen.kt",
-        "line": 265,
-        "endLine": 265,
+        "line": 273,
+        "endLine": 273,
         "symbol": "PlumbScreen"
       },
       "semanticId": "plumb.plan_panel",
@@ -60,8 +60,8 @@
       "kind": "entity",
       "source": {
         "file": "app/src/main/java/dev/plumb/app/ui/plumb/PlumbScreen.kt",
-        "line": 277,
-        "endLine": 277,
+        "line": 285,
+        "endLine": 285,
         "symbol": "PlumbScreen"
       },
       "semanticId": "plumb.dimension_label",
@@ -86,8 +86,8 @@
       "kind": "entity",
       "source": {
         "file": "app/src/main/java/dev/plumb/app/ui/plumb/PlumbScreen.kt",
-        "line": 289,
-        "endLine": 289,
+        "line": 297,
+        "endLine": 297,
         "symbol": "PlumbScreen"
       },
       "semanticId": "plumb.recall_chip",

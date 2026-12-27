@@ -1,5 +1,15 @@
 package dev.plumb.app.ui.plumb
 
+import kotlinx.coroutines.launch
+
+import dev.plumb.app.platform.ai.NoInterpreter
+
+import dev.plumb.app.platform.ai.CommandInterpreter
+
+import dev.plumb.app.platform.ai.ClaudeInterpreter
+
+import dev.plumb.app.BuildConfig
+
 import dev.plumb.app.domain.room.ManualRoom
 
 import android.util.Log
@@ -44,6 +54,7 @@ class PlumbViewModel(
     catalog: CatalogRepository,
     private val layouts: LayoutRepository = NoLayoutRepository,
     private val sounds: SoundPlayer = NoSound,
+    private val interpreter: CommandInterpreter = NoInterpreter,
 ) : ViewModel() {
     /** Saved layout waiting for its walls to be detected; applied once. */
     private var pendingRestore: SavedLayout? = layouts.load()?.takeUnless { it.isEmpty }
@@ -97,6 +108,7 @@ class PlumbViewModel(
             }
             .launchIn(viewModelScope)
         roomScan.status.onEach { onEvent(PlumbEvent.ScanStatusChanged(it)) }.launchIn(viewModelScope)
+        if (interpreter.available) onEvent(PlumbEvent.SetSmart(true))
     }
 
     /**
@@ -116,7 +128,16 @@ class PlumbViewModel(
         }
         val old = _uiState.value
         _uiState.update { reduce(it, event) }
-        soundCueFor(old, _uiState.value, event)?.let { sounds.play(it) }
+        val now = _uiState.value
+        soundCueFor(old, now, event)?.let { sounds.play(it) }
+        // The rules didn't understand: ask Claude, then apply its answer (ignored if the user moved on).
+        val heard = now.assistant.thinkingAbout
+        if (event is PlumbEvent.Say && heard != null) {
+            viewModelScope.launch {
+                val result = interpreter.interpret(now, heard)
+                onEvent(PlumbEvent.Interpreted(heard, result))
+            }
+        }
     }
 
     override fun onCleared() {
@@ -132,7 +153,11 @@ class PlumbViewModel(
         val Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]!!
-                PlumbViewModel(PicoRoomScanRepository(), LocalCatalogRepository(), PrefsLayoutRepository(app), ToneSoundPlayer())
+                PlumbViewModel(
+                    PicoRoomScanRepository(), LocalCatalogRepository(), PrefsLayoutRepository(app), ToneSoundPlayer(),
+                    interpreter = BuildConfig.ANTHROPIC_API_KEY.takeIf { it.isNotBlank() }
+                        ?.let { ClaudeInterpreter(it, BuildConfig.CLAUDE_MODEL) } ?: NoInterpreter,
+                )
             }
         }
     }
