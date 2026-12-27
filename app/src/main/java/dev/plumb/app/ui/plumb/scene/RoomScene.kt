@@ -1,5 +1,13 @@
 package dev.plumb.app.ui.plumb.scene
 
+import com.pico.spatial.ui.foundation.content.setAccessibilityActions
+
+import com.pico.spatial.core.container.SpatialViewContent
+
+
+import com.pico.spatial.core.ecs.AccessibilityComponent
+
+
 import dev.plumb.app.ui.plumb.drawFloorY
 
 import dev.plumb.app.ui.plumb.FLOOR_PAD_ID
@@ -70,7 +78,10 @@ private const val ORDER_CONTENT = 100
  * markers. All children of [tracking] use platform tracking-space coordinates.
  * Main thread only; [close] destroys Entities before resources.
  */
-internal class RoomScene : AutoCloseable {
+internal class RoomScene(
+    /** Accessible stand-in for the closing floor tap of the "draw walls" tool. */
+    private val onCloseRoom: () -> Unit = {},
+) : AutoCloseable {
     private val resources = mutableListOf<Resource>()
     /** Resources of the current room overlay only; released whenever the room is rebuilt. */
     private val roomResources = mutableListOf<Resource>()
@@ -228,7 +239,7 @@ internal class RoomScene : AutoCloseable {
     fun isTappable(e: Entity?): Boolean = wallIdOf(e) != null || unitIdOf(e) != null
 
     /** Brings the scene in step with [state]; cheap when nothing relevant changed. */
-    fun sync(state: PlumbUiState) {
+    fun sync(state: PlumbUiState, viewContent: SpatialViewContent) {
         if (closed) return
         if (state.room !== shownRoom) {
             rebuildRoom(state.room)
@@ -257,12 +268,12 @@ internal class RoomScene : AutoCloseable {
         }
         val floorKey = listOf(state.wallTool, state.drawFloorY, state.launchFloor, state.firstCorner, state.lastCorner)
         if (floorKey != shownFloorKey) {
-            rebuildFloorPad(state)
+            rebuildFloorPad(state, viewContent)
             shownFloorKey = floorKey
         }
     }
 
-    private fun rebuildFloorPad(state: PlumbUiState) {
+    private fun rebuildFloorPad(state: PlumbUiState, viewContent: SpatialViewContent) {
         clear(floorLayer)
         floorPad = null
         if (!state.wallTool) return
@@ -273,6 +284,10 @@ internal class RoomScene : AutoCloseable {
         transform(pad).setPosition(Vector3(at.x, y - FLOOR_PAD_THICKNESS / 2f, at.z))
         pad.components.set(CollisionComponent(listOf(padShape), physics))
         pad.components.set(InteractableComponent())
+        pad.components.set(AccessibilityComponent(label = "Floor for drawing walls", value = "Tap where a wall meets the floor to mark a corner"))
+        viewContent.setAccessibilityActions(entity = pad, semanticId = "plumb.floor_pad") {
+            onClick("Close room") { onCloseRoom(); true }
+        }
         // A faint floor tint so the user sees where taps land.
         box(pad, "FloorPadTint", Vector3(FLOOR_PAD_TINT, 0.002f, FLOOR_PAD_TINT), Vector3(0f, FLOOR_PAD_THICKNESS / 2f + 0.002f, 0f), wallTint)
         floorPad = pad

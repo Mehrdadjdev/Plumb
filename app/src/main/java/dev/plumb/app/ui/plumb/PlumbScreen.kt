@@ -173,7 +173,7 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
 
     LaunchedEffect(scene, uiState) {
         val s = scene ?: return@LaunchedEffect
-        s.sync(uiState)
+        s.sync(uiState, content ?: return@LaunchedEffect)
         val tag = label ?: return@LaunchedEffect
         val pose = s.labelPose(uiState)
         tag.enabled = pose != null && uiState.mode == Mode.DESIGN
@@ -265,7 +265,7 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
         viewContent.setAccessibilityActions(entity = plan, semanticId = "plumb.plan_panel") {}
         viewContent.addEntity(plan)
 
-        val created = RoomScene()
+        val created = RoomScene(onCloseRoom = { viewModel.onEvent(PlumbEvent.CloseRoom) })
         runCatching {
             viewContent.addEntity(created.root)
             created.build(
