@@ -36,6 +36,8 @@ data class ZoneRules(
     val pipeFloorBand: ClosedFloatingPointRange<Float> = 0.0f..0.40f,
     /** Pipes usually drop straight below a water fitting. */
     val pipeBelowFixture: Boolean = true,
+    /** Cables may run horizontally or vertically in line with any accessory (BS 7671 522.6.202). */
+    val inLineWithAccessory: Boolean = false,
 ) {
     companion object {
         val DIN_18015_3 = ZoneRules(
@@ -46,7 +48,7 @@ data class ZoneRules(
         val BS_7671 = ZoneRules(
             id = "bs7671", label = "BS 7671 (UK)",
             ceilingBand = 0.0f..0.15f, floorBand = null, middleBand = null,
-            edgeBand = 0.0f..0.15f, accessoryHalfWidth = 0.075f,
+            edgeBand = 0.0f..0.15f, accessoryHalfWidth = 0.075f, inLineWithAccessory = true,
         )
         val ALL = listOf(DIN_18015_3, BS_7671)
         fun byId(id: String?) = ALL.firstOrNull { it.id == id } ?: DIN_18015_3

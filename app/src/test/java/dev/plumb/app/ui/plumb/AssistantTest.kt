@@ -48,6 +48,9 @@ class AssistantTest {
         assertTrue(s.zones.any { it.kind == ServiceKind.POWER })
 
         s = s.say("As far as I can remember there is no pipe behind this wall, I've seen behind it before.")
+        assertTrue("a whole wall is only cleared after a yes", s.zones.any { it.kind == ServiceKind.WATER })
+        assertTrue(s.assistant.lastReply!!.contains("yes", ignoreCase = true))
+        s = s.say("yes")
         assertTrue(s.zones.none { it.kind == ServiceKind.WATER })
         assertTrue(s.zones.any { it.kind == ServiceKind.POWER })
 
@@ -97,6 +100,62 @@ class AssistantTest {
      * Every event is either reachable by voice or deliberately excluded. Adding an event without
      * deciding fails to compile here (the `when` has no else branch).
      */
+    private fun inReview(): PlumbUiState = start.say("find pipes and cables")
+        .then(PlumbEvent.TapWall("back", Vec3(0f, 1.5f, -3f)), PlumbEvent.TapWall("back", Vec3(-1f, 0.3f, -3f)))
+        .say("done").then(PlumbEvent.TapWall("back", Vec3(0.5f, 0.85f, -3f))).say("done")
+
+    @Test
+    fun looseOrNegatedPhrasesNeverClearAWall() {
+        val review = inReview()
+        assertEquals(SurveyStep.REVIEW, review.assistant.step)
+        listOf(
+            "nothing", "nothing to add", "no", "No, there are pipes in this wall", "no there are pipes in this wall",
+            "Aren't there pipes here?", "is there no cable in this wall?",
+        ).forEach { phrase ->
+            val s = review.say(phrase)
+            assertEquals("\"$phrase\" changed the notes", 0, s.claims.size)
+            assertNull("\"$phrase\" asked to clear the wall", s.assistant.pendingWallClear)
+            assertNull("\"$phrase\" started the clear tool", s.clearTool)
+            assertEquals(review.zones, s.zones)
+        }
+        // Asked, then refused: nothing changes.
+        val refused = review.say("no pipes in this wall", "no")
+        assertEquals(0, refused.claims.size)
+        assertNull(refused.assistant.pendingWallClear)
+        assertTrue(refused.zones.any { it.kind == ServiceKind.WATER })
+    }
+
+    @Test
+    fun sayingThereAreNoSocketsFinishesThatStepInsteadOfClearingTheWall() {
+        val s = start.say("find pipes and cables").then(PlumbEvent.TapWall("back", Vec3(0f, 1.5f, -3f)))
+            .say("there are no power sockets on this wall")
+        assertEquals(SurveyStep.SHOW_WATER, s.assistant.step)
+        assertEquals(0, s.claims.size)
+        assertNull(s.assistant.pendingWallClear)
+        assertEquals(SurveyStep.REVIEW, s.say("no taps or radiators here").assistant.step)
+    }
+
+    @Test
+    fun afterNextWallAClaimNeedsTheNewWallFirst() {
+        val s = inReview().say("next wall")
+        assertNull("the finished wall is let go", s.selectedWallId)
+        val t = s.say("no pipes in this wall")
+        assertNull(t.assistant.pendingWallClear)
+        assertEquals(0, t.claims.size)
+    }
+
+    @Test
+    fun undoTakesBackTheLastNoteBeforeAnyFitting() {
+        val review = inReview()
+        val noted = review.say("no pipes in this wall", "yes")
+        assertEquals(1, noted.claims.size)
+        val undone = noted.say("undo")
+        assertEquals(0, undone.claims.size)
+        assertEquals("fittings are untouched", review.fixtures, undone.fixtures)
+        assertEquals(review.zones, undone.zones)
+        assertEquals(review.fixtures.size - 1, undone.say("undo").fixtures.size)
+    }
+
     @Test
     fun everyEventIsReachableByVoiceOrExcludedOnPurpose() {
         fun phrase(e: PlumbEvent): String? = when (e) {
@@ -116,6 +175,7 @@ class AssistantTest {
             PlumbEvent.ResetSteps -> "reset steps"
             is PlumbEvent.PickFixture -> "socket"
             PlumbEvent.RemoveLastFixture -> "undo"
+            PlumbEvent.RemoveLastNote -> "remove the last note"
             is PlumbEvent.MarkClear -> "mark a clear area"
             is PlumbEvent.DeclareWallClear -> "no pipes in this wall"
             PlumbEvent.ClearInfrastructure -> "clear fittings"
@@ -130,7 +190,7 @@ class AssistantTest {
             PlumbEvent.SetMode(Mode.DESIGN), PlumbEvent.PickItem("base60"), PlumbEvent.Nudge(0f), PlumbEvent.Raise(0f),
             PlumbEvent.DeleteSelected, PlumbEvent.ClearLayout, PlumbEvent.PickService(ServiceKind.WATER), PlumbEvent.ClearServices,
             PlumbEvent.AutoFillWall, PlumbEvent.SetPanelsFollow(true), PlumbEvent.BringPanels, PlumbEvent.GoToStep(0),
-            PlumbEvent.CompleteStep, PlumbEvent.ResetSteps, PlumbEvent.PickFixture(FixtureKind.SOCKET), PlumbEvent.RemoveLastFixture,
+            PlumbEvent.CompleteStep, PlumbEvent.ResetSteps, PlumbEvent.PickFixture(FixtureKind.SOCKET), PlumbEvent.RemoveLastFixture, PlumbEvent.RemoveLastNote,
             PlumbEvent.MarkClear(emptySet()), PlumbEvent.DeclareWallClear(emptySet()), PlumbEvent.ClearInfrastructure,
             PlumbEvent.SetZoneRules("x"), PlumbEvent.ShowGuesses(false),
         )

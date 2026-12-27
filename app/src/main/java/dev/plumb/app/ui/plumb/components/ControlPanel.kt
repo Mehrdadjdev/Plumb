@@ -43,6 +43,7 @@ internal fun ControlPanel(
     onEvent: (PlumbEvent) -> Unit,
     onRequestPermission: () -> Unit,
     voice: VoiceStatus = VoiceStatus.UNAVAILABLE,
+    voiceNotice: String? = null,
     onTalk: () -> Unit = {},
 ) {
     val colors = PicoTheme.colorScheme
@@ -73,7 +74,7 @@ internal fun ControlPanel(
                 ) { Text(m.label) }
             }
         }
-        AssistantCard(state.assistant, voice, onEvent, onTalk)
+        AssistantCard(state.assistant, voice, voiceNotice, onEvent, onTalk)
         Column(
             Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -193,6 +194,7 @@ private fun FittingsSection(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit) 
             Text(if (state.showGuesses) "Guesses: shown" else "Guesses: hidden")
         }
         Button(onClick = { onEvent(PlumbEvent.RemoveLastFixture) }, enabled = state.fixtures.isNotEmpty(), size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Undo fitting") }
+        Button(onClick = { onEvent(PlumbEvent.RemoveLastNote) }, enabled = state.claims.isNotEmpty(), size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Undo note") }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ZoneRules.ALL.forEach { r ->

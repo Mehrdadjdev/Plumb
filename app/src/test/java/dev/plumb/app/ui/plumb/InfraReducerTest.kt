@@ -104,7 +104,7 @@ class InfraReducerTest {
     }
 
     @Test
-    fun fittingsAndNotesSurviveSaveAndRestoreUnderANewWallId() {
+    fun fittingsFollowARescannedWallButNotesWaitForTheirOwnWall() {
         val marked = start.then(
             PlumbEvent.RoomUpdated(room), PlumbEvent.PickFixture(FixtureKind.SOCKET),
             PlumbEvent.TapWall("back", Vec3(0f, 0.3f, -3f)),
@@ -119,7 +119,11 @@ class InfraReducerTest {
         val relocalised = RoomModel(SurfaceFactory.build(listOf(wall("back-new", 0f))))
         val restored = start.then(PlumbEvent.RoomUpdated(relocalised), PlumbEvent.RestoreLayout(saved))
         assertEquals("back-new", restored.fixtures.single().wallId)
-        assertEquals("back-new", restored.claims.single().wallId)
+        // A same-size wall may be the opposite wall: a note that removes guesses must not move there.
+        assertTrue(restored.claims.isEmpty())
+        assertEquals("back", restored.parkedClaims.single().wallId)
+        // Saved again, the note is kept for when its wall comes back.
+        assertEquals(1, SavedLayout.decode(restored.toSaved().encode())!!.claims.size)
         assertEquals("bs7671", restored.zoneRules.id)
         assertTrue(restored.zones.isNotEmpty())
     }

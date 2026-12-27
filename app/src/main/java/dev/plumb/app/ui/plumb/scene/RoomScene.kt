@@ -122,6 +122,8 @@ internal class RoomScene : AutoCloseable {
     private lateinit var drillDim: UnlitMaterial
     private lateinit var drillWarn: UnlitMaterial
     private lateinit var drillWarnDim: UnlitMaterial
+    /** Hole inside a guessed zone: pale corner ticks, never the full amber frame of a traced hazard. */
+    private lateinit var drillGuess: UnlitMaterial
     private lateinit var water: UnlitMaterial
     private lateinit var waterBand: UnlitMaterial
     private lateinit var power: UnlitMaterial
@@ -184,6 +186,7 @@ internal class RoomScene : AutoCloseable {
         guide = unlit(Color4(0.3f, 0.85f, 1f, 1f))
         drillWarn = unlit(Color4(1f, 0.7f, 0.05f, 1f))
         drillWarnDim = unlit(Color4(1f, 0.7f, 0.05f, 1f), 0.35f)
+        drillGuess = unlit(Color4(1f, 0.92f, 0.55f, 1f), 0.75f)
         water = unlit(Color4(0.15f, 0.55f, 1f, 1f))
         waterBand = unlit(Color4(0.15f, 0.55f, 1f, 1f), 0.16f)
         power = unlit(Color4(1f, 0.78f, 0.1f, 1f))
@@ -502,17 +505,24 @@ internal class RoomScene : AutoCloseable {
             box(cross, "DrillH_${d.id}", Vector3(arm, t, 0.004f), Vector3(0f, 0f, 0f), m)
             box(cross, "DrillV_${d.id}", Vector3(t, arm, 0.004f), Vector3(0f, 0f, 0f), m)
             if (active) box(cross, "DrillHalo_${d.id}", Vector3(0.05f, 0.05f, 0.002f), Vector3(0f, 0f, -0.002f), drillDim)
-            if (d.unsafe || d.suspicious) {
-                // Hazard: amber frame around the cross, always pulsing, so it reads against pipes and cables.
-                // Inside a guessed zone only: the same frame, dim, so measured and guessed risks differ.
+            if (d.unsafe) {
+                // Traced hazard: full amber frame around the cross, always pulsing.
                 val f = 0.11f; val t2 = 0.008f
-                val warn = if (active && d.unsafe) drillWarn else drillWarnDim
+                val warn = if (active) drillWarn else drillWarnDim
                 box(cross, "DrillWarnT_${d.id}", Vector3(f, t2, 0.004f), Vector3(0f, f / 2f, 0.002f), warn)
                 box(cross, "DrillWarnB_${d.id}", Vector3(f, t2, 0.004f), Vector3(0f, -f / 2f, 0.002f), warn)
                 box(cross, "DrillWarnL_${d.id}", Vector3(t2, f, 0.004f), Vector3(-f / 2f, 0f, 0.002f), warn)
                 box(cross, "DrillWarnR_${d.id}", Vector3(t2, f, 0.004f), Vector3(f / 2f, 0f, 0.002f), warn)
+            } else if (d.suspicious) {
+                // Guessed zone only: four pale corner ticks (a broken frame), so a guess never looks measured.
+                val f = 0.12f; val arm = 0.03f; val t2 = 0.006f
+                for (sx in listOf(-1f, 1f)) for (sy in listOf(-1f, 1f)) {
+                    val x = sx * f / 2f; val y = sy * f / 2f
+                    box(cross, "DrillGuessH_${d.id}_$sx$sy", Vector3(arm, t2, 0.004f), Vector3(x - sx * arm / 2f, y, 0.002f), drillGuess)
+                    box(cross, "DrillGuessV_${d.id}_$sx$sy", Vector3(t2, arm, 0.004f), Vector3(x, y - sy * arm / 2f, 0.002f), drillGuess)
+                }
             }
-            if (active || d.unsafe || d.suspicious) pulsing += cross
+            if (active || d.unsafe) pulsing += cross
         }
     }
 

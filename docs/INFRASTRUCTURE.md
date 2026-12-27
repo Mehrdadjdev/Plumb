@@ -13,17 +13,25 @@ when a drill hole falls in a guessed zone.
 |---|---|---|
 | **Traced** | You traced a pipe or cable with two taps (*Trace water pipe* / *Trace power cable*). | Solid core line with a keep-out band; holes within 10 cm turn red (a conflict) |
 | **Guessed** (from fittings) | Inferred from the fittings you marked, by the zone rules below. | Tinted band (amber = cable, blue = pipe) with corner brackets, never a solid line. Three tint strengths show how likely each zone is |
-| **Note** (you said it's clear) | "No pipes in this wall", "Nothing here", or a two-tap clear area. | Green area. It removes guesses of that kind inside it but **never removes traced services** |
+| **Note** (you said it's clear) | "No pipes in this wall" (confirmed with a yes), "Nothing here", or a two-tap clear area. | Green area. It removes guesses of that kind inside it but **never removes traced services** |
 | Document | Reserved for imported house plans (not built yet). | — |
 
 The safety rules:
 - A guessed zone and a traced service never look alike.
-- A hole in a guessed zone gets a dim amber frame and pulses. The step text says "guessed … zone
-  (not measured). Check with a detector". The unit turns a softer caution colour, not the red used
-  for measured conflicts.
+- A hole near a traced service gets a full amber frame and pulses. A hole in a guessed zone gets
+  pale, broken corner ticks instead. The step text says "guessed … zone (not measured). Check with
+  a detector". The unit turns a softer caution colour, not the red used for measured conflicts.
 - **The absence of a guess never means safe.** The wall summary says so ("No guesses on this
   wall. That does not mean it is empty."), and so does the default drill-step text.
 - A note can only remove *guesses*. Traced pipes and cables stay.
+- A whole-wall note always asks first ("Mark the whole 444 cm wall as having no cables? That
+  removes 7 guessed zones…"), names the wall's width, and needs a "yes". Questions ("aren't there
+  pipes here?") and replies that start with a bare "no" ("no, there are pipes…") are never read as
+  a note. After "next wall", the finished wall is let go, so a note can't land on it by mistake.
+- "Undo" takes back the latest fitting or note, whichever came last; *Undo note* takes back a note.
+- Notes stay on their own wall. If the headset re-scans the room and the wall comes back under a new
+  id, fittings follow it (by size) but notes wait, so the guesses show again until you repeat the
+  note. A same-size wall could be the opposite one, and a note there would hide real guesses.
 
 ## Zone rules (with sources)
 
@@ -41,7 +49,8 @@ Sources: baunetzwissen.de "Installationszonen"; jung-group.com installation-zone
 **BS 7671** regulation 522.6.202 (UK), cables concealed in walls less than 50 mm deep without
 protection must run:
 - within 150 mm of the top of the wall or of a corner; or
-- horizontally or vertically in line with an accessory (socket, switch).
+- horizontally or vertically in line with an accessory (socket, switch, light, fuse box). Plumb
+  draws a level band through every power fitting and strips above and below it.
 Sources: IET *Wiring Matters* (electrical.theiet.org, 2015, "Cables concealed in walls");
 tlc-direct / NICEIC "Cables concealed in walls".
 
@@ -70,11 +79,12 @@ works by voice, by typing or by tapping.
 
 ### Voice and privacy
 
-- Speech uses Android's on-device `SpeechRecognizer` and `TextToSpeech` when the headset provides
-  them. Plumb sends nothing to its own servers and has no network code. Which recognizer runs
+- Speech uses Android's `SpeechRecognizer` and `TextToSpeech` when the headset provides them, set
+  to English (the commands are English only). The app doesn't speak while the microphone is open,
+  so it can't hear its own replies. Listening and speech stop when the app goes to the background. Plumb sends nothing to its own servers and has no network code. Which recognizer runs
   (on-device or a system service) depends on the device's speech settings.
-- The microphone is used only while you hold or press **Talk** (permission `RECORD_AUDIO`, asked
-  the first time).
+- The microphone is used only after you press **Talk**, for one phrase (permission `RECORD_AUDIO`,
+  asked the first time). If you refuse it, or recognition fails, the card says why.
 - The PICO Emulator has neither a recognizer nor a TTS engine (`voice: recognition=false tts=false`
   in the log). The card then shows "No voice" and the text box and buttons still work.
 - No API keys are in the app or the repository.
@@ -85,5 +95,6 @@ works by voice, by typing or by tapping.
 - Fittings are marked by hand. The SDK has no switch, socket or light labels, and the camera isn't
   available to the app, so automatic detection would need an on-device SpatialML model (not built).
 - Voice is unverified: the emulator has no speech services, and no headset was tested.
+- The assistant understands English phrases only.
 - Reading house documents (plans, PDFs) and placing them on the walls is not built yet.
 - Real-device behaviour of the overlays (tint strength in passthrough, occlusion) is unverified.

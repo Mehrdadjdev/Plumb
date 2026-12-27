@@ -37,6 +37,9 @@ class AndroidVoice(private val context: Context) : AutoCloseable {
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private val _notice = MutableStateFlow<String?>(null)
+    /** Why the last attempt to talk didn't work, for the card; null when fine. */
+    val notice: StateFlow<String?> = _notice.asStateFlow()
 
     init {
         val canListen = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
@@ -44,7 +47,8 @@ class AndroidVoice(private val context: Context) : AutoCloseable {
         tts = runCatching {
             TextToSpeech(context) { code ->
                 ttsReady = code == TextToSpeech.SUCCESS
-                if (ttsReady) tts?.language = Locale.getDefault()
+                // The commands are English only, so recognise and speak English whatever the system language.
+                if (ttsReady) tts?.language = Locale.US
                 Log.i(TAG, "voice: recognition=$canListen tts=$ttsReady")
             }
         }.getOrNull()
@@ -58,11 +62,18 @@ class AndroidVoice(private val context: Context) : AutoCloseable {
         r.setRecognitionListener(object : RecognitionListener {
             override fun onResults(results: Bundle?) {
                 _status.value = VoiceStatus.READY
+                _notice.value = null
                 results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onText)
             }
             override fun onError(error: Int) {
                 Log.w(TAG, "voice: recognition error $error")
                 _status.value = VoiceStatus.READY
+                _notice.value = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "I didn't hear anything I know. Try again, or type."
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> MIC_OFF
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "The speech service needs a network connection. Type or tap instead."
+                    else -> "Speech recognition failed (error $error). Type or tap instead."
+                }
             }
             override fun onReadyForSpeech(params: Bundle?) = Unit
             override fun onBeginningOfSpeech() = Unit
@@ -76,7 +87,7 @@ class AndroidVoice(private val context: Context) : AutoCloseable {
         r.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag())
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1),
         )
     }
@@ -86,9 +97,21 @@ class AndroidVoice(private val context: Context) : AutoCloseable {
         if (_status.value == VoiceStatus.LISTENING) _status.value = VoiceStatus.READY
     }
 
-    /** Reads [text] aloud when a TTS engine exists; silently does nothing otherwise. */
+    /**
+     * Reads [text] aloud when a TTS engine exists; silently does nothing otherwise. Skipped while
+     * listening, so the microphone never hears the app's own replies (which contain commands).
+     */
     fun speak(text: String) {
-        if (ttsReady) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "plumb-assistant")
+        if (ttsReady && _status.value != VoiceStatus.LISTENING) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "plumb-assistant")
+    }
+
+    /** The user refused the microphone. */
+    fun micDenied() { _notice.value = MIC_OFF }
+
+    /** App going to the background: stop listening and talking. */
+    fun pause() {
+        stopListening()
+        tts?.stop()
     }
 
     override fun close() {
@@ -96,5 +119,8 @@ class AndroidVoice(private val context: Context) : AutoCloseable {
         tts?.shutdown(); tts = null
     }
 
-    private companion object { const val TAG = "Plumb" }
+    private companion object {
+        const val TAG = "Plumb"
+        const val MIC_OFF = "The microphone permission is off. Type or tap instead, or allow it in Settings."
+    }
 }

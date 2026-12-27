@@ -31,6 +31,7 @@ object InfraInference {
         const val MIDDLE_BAND = 0.45f
         const val FLOOR_BAND = 0.35f
         const val SOCKET_LINE = 0.4f
+        const val BELOW_SWITCH = 0.35f
         const val EDGE_BAND = 0.2f
         const val BELOW_WATER = 0.5f
         const val ABOVE_SHOWER = 0.4f
@@ -70,15 +71,21 @@ object InfraInference {
             val strip = { bottom: Float, topY: Float -> WallRect(p.offset - r.accessoryHalfWidth, p.offset + r.accessoryHalfWidth, bottom, topY) }
             when (f.kind) {
                 FixtureKind.CONSUMER_UNIT -> zone(strip(0f, h), Weight.FUSE_BOX, "every circuit leaves the fuse box vertically")
-                FixtureKind.SWITCH, FixtureKind.WALL_LIGHT -> zone(strip(p.height, h), Weight.ABOVE_SWITCH, "the ${f.kind.label.lowercase()} is fed from above")
+                FixtureKind.SWITCH, FixtureKind.WALL_LIGHT -> {
+                    zone(strip(p.height, h), Weight.ABOVE_SWITCH, "the ${f.kind.label.lowercase()} is fed from above")
+                    if (r.inLineWithAccessory) zone(strip(0f, p.height), Weight.BELOW_SWITCH, "or from below, in line with it (${r.label})")
+                }
                 FixtureKind.SOCKET -> {
                     zone(strip(p.height, h), Weight.ABOVE_SOCKET, "the socket may be fed from above")
                     zone(strip(0f, p.height), Weight.BELOW_SOCKET, "or from below")
-                    if (r.floorBand == null) {
-                        zone(WallRect(wall.start, wall.end, p.height - r.accessoryHalfWidth, p.height + r.accessoryHalfWidth), Weight.SOCKET_LINE, "cables may run level with the socket (${r.label})")
-                    }
                 }
                 else -> Unit
+            }
+            if (f.kind.service == ServiceKind.POWER && r.inLineWithAccessory) {
+                zone(
+                    WallRect(wall.start, wall.end, p.height - r.accessoryHalfWidth, p.height + r.accessoryHalfWidth),
+                    Weight.SOCKET_LINE, "cables may run level with the ${f.kind.label.lowercase()} (${r.label})",
+                )
             }
         }
         val sockets = fixtures.filter { it.kind == FixtureKind.SOCKET }

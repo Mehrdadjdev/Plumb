@@ -71,6 +71,8 @@ data class PlumbUiState(
     /** The user's own "nothing runs here" knowledge. */
     val claims: List<ClearClaim> = emptyList(),
     val parkedClaims: List<ClearClaim> = emptyList(),
+    /** Whether the latest fitting-or-note change added a note, so "undo" takes back the right one. Not saved. */
+    val lastAddWasNote: Boolean = false,
     /** Where pipes and cables probably run, guessed from [fixtures] minus [claims]. Derived. */
     val zones: List<InferredZone> = emptyList(),
     val zoneRules: ZoneRules = ZoneRules.DIN_18015_3,
@@ -118,6 +120,8 @@ sealed interface PlumbEvent {
     /** Next wall taps mark fittings of [kind]. */
     data class PickFixture(val kind: FixtureKind) : PlumbEvent
     data object RemoveLastFixture : PlumbEvent
+    /** Takes back the most recent "nothing here" note. */
+    data object RemoveLastNote : PlumbEvent
     /** Next two wall taps mark a stretch carrying none of [kinds]. */
     data class MarkClear(val kinds: Set<ServiceKind>) : PlumbEvent
     /** The whole of [wallId] (default: the selected wall) carries none of [kinds]. */
@@ -191,7 +195,7 @@ private fun reduceCore(state: PlumbUiState, event: PlumbEvent): PlumbUiState = w
 
     PlumbEvent.BringPanels -> state.copy(panelRecall = state.panelRecall + 1)
 
-    is PlumbEvent.PickFixture, PlumbEvent.RemoveLastFixture, is PlumbEvent.MarkClear, is PlumbEvent.DeclareWallClear,
+    is PlumbEvent.PickFixture, PlumbEvent.RemoveLastFixture, PlumbEvent.RemoveLastNote, is PlumbEvent.MarkClear, is PlumbEvent.DeclareWallClear,
     // Full derive, not just the zones: drill warnings and conflicts must follow every fitting or note at once.
     PlumbEvent.ClearInfrastructure, is PlumbEvent.SetZoneRules, is PlumbEvent.ShowGuesses -> reduceInfra(state, event)?.let(::derive) ?: state
 
@@ -350,13 +354,10 @@ internal fun attach(state: PlumbUiState, room: RoomModel): PlumbUiState {
     }
     val claims = ArrayList<ClearClaim>()
     val parkedClaims = ArrayList<ClearClaim>()
+    // Notes remove guesses, so they never follow a size match (it may be the opposite wall):
+    // they wait for their own wall, and the guesses show there again until then.
     (state.claims + state.parkedClaims).forEach { c ->
-        val t = target(c.wallId)
-        when {
-            t == null -> parkedClaims += c
-            t == c.wallId -> claims += c
-            else -> { claims += c.copy(wallId = t); moved++ }
-        }
+        if (room.surface(c.wallId)?.kind == SurfaceKind.WALL) claims += c else parkedClaims += c
     }
     // Keep sizes only for walls still referenced, under their current ids too.
     val referenced = (placed.map { it.wallId } + services.map { it.wallId } + parkedUnits.map { it.wallId } + parkedServices.map { it.wallId } +

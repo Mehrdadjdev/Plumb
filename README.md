@@ -63,8 +63,9 @@ adb shell am start -n dev.plumb.app/.platform.LaunchActivity
 8. **Assistant**: in the Assistant card tap *Find pipes and cables*, then *This wall*. Tap a
    point on the wall (a socket), then *Switch* and tap another point; tap *Done* twice (no water
    fittings). The wall shows amber cable zones and the cabinets over them turn a caution colour.
-   Tap *No cables in this wall*: the guesses disappear, a green note covers the wall and the
-   cabinets turn back to normal. The emulator has no speech services, so *Talk* shows "No voice".
+   Tap *No cables in this wall*: the assistant asks you to confirm for the whole wall. Tap *Yes*:
+   the guesses disappear, a green note covers the wall and the cabinets turn back to normal
+   (*Undo note* brings the guesses back). The emulator has no speech services, so *Talk* shows "No voice".
 
 Short sound cues confirm placements, warnings and finished steps.
 
@@ -86,7 +87,7 @@ but tapping walls with injected eye-hand input in the emulator is unverified.
 - Infrastructure: SDK-free `domain/infra` (fittings, zone rules, inference) and a rule-based
   assistant reducer (`ui/plumb/Assistant.kt`); speech through Android `SpeechRecognizer` /
   `TextToSpeech` only, no network code.
-- Verification: 75 unit tests (including replays of the emulator room's real planes + mesh and of the re-localisation bug), the PICO app validator, accessibility project/runtime
+- Verification: 80 unit tests (including replays of the emulator room's real planes + mesh and of the re-localisation bug), the PICO app validator, accessibility project/runtime
   audits, and `tools/demo-flow.sh`, which drives the whole flow on the emulator with
   PICO CLI and saves screenshots.
 

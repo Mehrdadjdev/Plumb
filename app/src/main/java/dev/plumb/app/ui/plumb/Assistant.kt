@@ -21,9 +21,14 @@ data class AssistantState(
     val suggestions: List<String> = Assistant.IDLE_SUGGESTIONS,
     /** Walls finished in this survey. */
     val surveyedWalls: Set<String> = emptySet(),
+    /** A whole-wall "no pipes" waiting for a yes: it removes guesses, so it is never applied on a loose match. */
+    val pendingWallClear: PendingWallClear? = null,
 ) {
     val lastReply: String? get() = transcript.lastOrNull { !it.fromUser }?.text
 }
+
+/** A whole-wall clear claim the user still has to confirm; [resume] are the suggestions to restore. */
+data class PendingWallClear(val wallId: String, val kinds: Set<ServiceKind>, val resume: List<String>)
 
 /**
  * Rule-based assistant: understands short commands, drives the app through [PlumbEvent]s and
@@ -37,15 +42,45 @@ object Assistant {
     private val POWER_SUGGESTIONS = listOf("Socket", "Switch", "Wall light", "Fuse box", "Done")
     private val WATER_SUGGESTIONS = listOf("Sink or tap", "Radiator", "Toilet", "Shower", "Done")
     private val REVIEW_SUGGESTIONS = listOf("No pipes in this wall", "No cables in this wall", "Mark a clear area", "Next wall", "Finish")
+    private val AFTER_NOTE_SUGGESTIONS = listOf("Undo note", "Next wall", "Finish")
 
     /** The user said (or tapped) [text]. Applies what it asks for and adds the reply. */
     fun hear(state: PlumbUiState, text: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState {
         val heard = state.withLine(AssistantLine(true, text.trim()))
         val t = normalise(text)
         if (t.isEmpty()) return heard
-        survey(heard, t, reduce)?.let { return it }
-        command(heard, t, reduce)?.let { return it }
-        return heard.reply("I didn't catch that. Try \"socket\", \"no pipes in this wall\", \"next step\" or \"help\".")
+        heard.assistant.pendingWallClear?.let { p ->
+            val open = heard.copy(assistant = heard.assistant.copy(pendingWallClear = null, suggestions = p.resume))
+            return when {
+                t.matches(YES) -> confirmWallClear(open, p, reduce)
+                t.matches(NO) -> open.reply("Okay, nothing changed. The guesses stay.")
+                else -> understand(open, text, t, reduce)
+            }
+        }
+        return understand(heard, text, t, reduce)
+    }
+
+    private fun understand(s: PlumbUiState, raw: String, t: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState {
+        survey(s, t, reduce)?.let { return it }
+        command(s, raw, t, reduce)?.let { return it }
+        return s.reply("I didn't catch that. Try \"socket\", \"no pipes in this wall\", \"next step\" or \"help\".")
+    }
+
+    private fun askWallClear(s: PlumbUiState, kinds: Set<ServiceKind>): PlumbUiState {
+        val wall = s.selectedWall ?: return s.reply("Tap the wall you mean first, then tell me again.")
+        val n = s.zones.count { it.wallId == wall.id && it.kind in kinds }
+        return s.copy(assistant = s.assistant.copy(pendingWallClear = PendingWallClear(wall.id, kinds, s.assistant.suggestions), suggestions = listOf("Yes", "No")))
+            .reply(
+                "Mark the whole ${InstallPlanner.cm(wall.width)} cm wall as having no ${kindsText(kinds)}? " +
+                    "That removes $n guessed zone(s) on it; traced ones stay. Say \"yes\" or \"no\".",
+            )
+    }
+
+    private fun confirmWallClear(s: PlumbUiState, p: PendingWallClear, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState {
+        if (s.room.surface(p.wallId) == null) return s.reply("That wall isn't detected any more, so I didn't change anything.")
+        val next = reduce(s, PlumbEvent.DeclareWallClear(p.kinds, p.wallId))
+        val after = if (next.assistant.step == SurveyStep.REVIEW) next.survey(SurveyStep.REVIEW, AFTER_NOTE_SUGGESTIONS) else next
+        return after.reply(next.message)
     }
 
     /**
@@ -82,17 +117,19 @@ object Assistant {
                 else -> null
             }
             SurveyStep.SHOW_POWER -> when {
-                t.matches(DONE) -> startWater(s.withoutTools())
+                t.matches(DONE) || noFittings(t) -> startWater(s.withoutTools())
                 else -> null
             }
             SurveyStep.SHOW_WATER -> when {
-                t.matches(DONE) -> review(reduce(s.withoutTools(), PlumbEvent.ShowGuesses(true)))
+                t.matches(DONE) || noFittings(t) -> review(reduce(s.withoutTools(), PlumbEvent.ShowGuesses(true)))
                 else -> null
             }
             SurveyStep.REVIEW -> when {
+                t.matches(KEEP) -> s.reply("Okay, I'll keep the guesses as they are. Say \"next wall\" or \"finish\".")
                 t.matches(NEXT_WALL) -> {
                     val done = s.assistant.surveyedWalls + listOfNotNull(s.selectedWallId)
-                    s.copy(assistant = s.assistant.copy(surveyedWalls = done)).survey(SurveyStep.PICK_WALL, listOf("Finish"))
+                    // Let go of the finished wall, so nothing said next can land on it by mistake.
+                    s.copy(selectedWallId = null, assistant = s.assistant.copy(surveyedWalls = done)).survey(SurveyStep.PICK_WALL, listOf("Finish"))
                         .reply("Walk to the next wall and tap it.")
                 }
                 t.matches(FINISH) -> finish(s)
@@ -145,17 +182,16 @@ object Assistant {
 
     // --- commands -----------------------------------------------------------------------------
 
-    private fun command(s: PlumbUiState, t: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState? {
+    private fun command(s: PlumbUiState, raw: String, t: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState? {
         fun run(vararg events: PlumbEvent): PlumbUiState = events.fold(s) { acc, e -> reduce(acc, e) }
         fun runAndSay(vararg events: PlumbEvent): PlumbUiState = run(*events).let { it.reply(it.message) }
 
         fixtureKind(t)?.let { kind -> return runAndSay(PlumbEvent.PickFixture(kind)) }
 
-        clearKinds(t)?.let { kinds ->
+        clearKinds(raw, t)?.let { kinds ->
             return when {
                 Regex("""\b(?:area|here|part|spot)\b""").containsMatchIn(t) -> runAndSay(PlumbEvent.MarkClear(kinds))
-                s.selectedWall == null -> s.reply("Tap the wall you mean first, then tell me again.")
-                else -> runAndSay(PlumbEvent.DeclareWallClear(kinds))
+                else -> askWallClear(s, kinds)
             }
         }
         if (t.matches(MARK_CLEAR)) return runAndSay(PlumbEvent.MarkClear(ServiceKind.entries.toSet()))
@@ -170,7 +206,9 @@ object Assistant {
         return when {
             t.matches(STATUS) -> s.reply(status(s))
             t.matches(HELP) -> s.reply(HELP_TEXT)
-            t.matches(Regex("""^(?:undo|remove (?:the )?last(?: fitting)?)$""")) -> runAndSay(PlumbEvent.RemoveLastFixture)
+            t.matches(Regex("""^(?:undo note|remove (?:the )?(?:last )?note|take back (?:the|that) note|forget (?:that|the) note)$""")) -> runAndSay(PlumbEvent.RemoveLastNote)
+            t.matches(Regex("""^(?:undo|undo that|remove (?:the )?last(?: fitting)?)$""")) ->
+                runAndSay(if (s.lastAddWasNote && s.claims.isNotEmpty()) PlumbEvent.RemoveLastNote else PlumbEvent.RemoveLastFixture)
             t.matches(Regex("""^(?:hide|stop showing) (?:the )?guess(?:es)?$""")) -> run(PlumbEvent.ShowGuesses(false)).reply("Guesses hidden.")
             t.matches(Regex("""^show (?:the )?guess(?:es)?$""")) -> run(PlumbEvent.ShowGuesses(true)).reply(zoneSummary(s.zones, s.selectedWallId))
             t.matches(Regex("""^(?:use )?(?:uk|british|bs 7671)(?: rules)?$""")) -> runAndSay(PlumbEvent.SetZoneRules(ZoneRules.BS_7671.id))
@@ -211,12 +249,17 @@ object Assistant {
         }
     }
 
-    /** "no pipes in this wall", "there are no cables behind here"… → the kinds said to be absent. */
-    private fun clearKinds(t: String): Set<ServiceKind>? {
+    /**
+     * "no pipes in this wall", "there are no cables behind here"… → the kinds said to be absent.
+     * Questions and replies that start with a bare "no" ("no, there are pipes…") never count.
+     */
+    private fun clearKinds(raw: String, t: String): Set<ServiceKind>? {
+        if (raw.trim().endsWith("?") || t.matches(QUESTION)) return null
+        if (t.startsWith("no ") && !t.matches(Regex("""^no (?:pipes?|cables?|wires?|water|power|wiring|plumbing|electric\w*)\b.*"""))) return null
         if (!Regex("""\b(?:no|nothing|never|isn't|aren't|not any)\b""").containsMatchIn(t)) return null
         val water = Regex("""\b(?:pipes?|water|plumbing|heating)\b""").containsMatchIn(t)
         val power = Regex("""\b(?:cables?|wires?|wiring|power|electric(?:al|ity)?)\b""").containsMatchIn(t)
-        val nothing = Regex("""\bnothing\b""").containsMatchIn(t)
+        val nothing = Regex("""\bnothing (?:behind|in|inside|here)\b""").containsMatchIn(t)
         return when {
             water && power -> ServiceKind.entries.toSet()
             water -> setOf(ServiceKind.WATER)
@@ -225,6 +268,11 @@ object Assistant {
             else -> null
         }
     }
+
+    /** "there are no sockets on this wall", "no taps here": the answer to "show me the fittings". */
+    private fun noFittings(t: String): Boolean =
+        Regex("""\b(?:no|none|nothing|not any|aren't any|isn't any)\b""").containsMatchIn(t) &&
+            Regex("""\b(?:sockets?|outlets?|plugs?|switch(?:es)?|lights?|lamps?|fuse ?box(?:es)?|sinks?|taps?|faucets?|basins?|radiators?|heaters?|toilets?|showers?|baths?|fittings?)\b""").containsMatchIn(t)
 
     private fun catalogItem(s: PlumbUiState, t: String): String? {
         val name = t.removePrefix("add ").removePrefix("place ").removePrefix("a ").trim()
@@ -262,6 +310,10 @@ object Assistant {
     private val STOP = Regex("""^(?:stop|stop (?:the )?survey|cancel)$""")
     private val AT_WALL = Regex("""^(?:i'm at the wall|i am at the wall|here|ready|this one|this wall)$""")
     private val DONE = Regex("""^(?:done|that's all|that's it|no more|none|none here|nothing|no)$""")
+    private val YES = Regex("""^(?:yes|yeah|yep|yes please|correct|confirm|that's right|i'm sure|yes i'm sure|sure)$""")
+    private val NO = Regex("""^(?:no|nope|no thanks|cancel|don't|wait|not sure|i'm not sure)$""")
+    private val KEEP = Regex("""^(?:no|nope|nothing|none|nothing to add|nothing else|no changes?|that's all|that's it|done|all good|looks good|keep (?:them|it|the guesses))$""")
+    private val QUESTION = Regex("""^(?:is|are|isn't|aren't|do|does|did|can|could|would|will|what|where|why|how|which)\b.*""")
     private val NEXT_WALL = Regex("""^(?:next wall|another wall)$""")
     private val FINISH = Regex("""^(?:finish|finished|we're done|end survey)$""")
     private val MARK_CLEAR = Regex("""^mark (?:a )?clear area$""")

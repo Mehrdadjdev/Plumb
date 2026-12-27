@@ -107,4 +107,18 @@ class InfraInferenceTest {
         assertTrue(zones.all { it.rect.start >= -2f && it.rect.end <= 2f && it.rect.bottom >= 0f && it.rect.top <= 2.6f })
         assertEquals(zones.size, zones.map { it.id }.toSet().size)
     }
+
+    @Test
+    fun ukRulesExpectCablesLevelWithAndBelowASwitch() {
+        val uk = InfraInference.infer(listOf(wall), listOf(switch), rules = ZoneRules.BS_7671)
+        // BS 7671 522.6.202: horizontally or vertically in line with the accessory.
+        assertNotNull("level with the switch", InfraInference.strongestAt(uk, "wall-A", WallPoint(0.8f, 1.05f), 0f))
+        assertNotNull("below the switch", InfraInference.strongestAt(uk, "wall-A", WallPoint(1.2f, 0.5f), 0f))
+        val fuse = Fixture("F9", FixtureKind.CONSUMER_UNIT, "wall-A", WallPoint(-1.0f, 1.6f))
+        val ukFuse = InfraInference.infer(listOf(wall), listOf(fuse), rules = ZoneRules.BS_7671)
+        assertNotNull("level with the fuse box", InfraInference.strongestAt(ukFuse, "wall-A", WallPoint(0.5f, 1.6f), 0f))
+        // DIN has no such line for a switch.
+        val eu = InfraInference.infer(listOf(wall), listOf(switch))
+        assertNull(InfraInference.strongestAt(eu, "wall-A", WallPoint(0.8f, 1.05f), 0f))
+    }
 }

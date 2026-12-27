@@ -73,11 +73,15 @@ data class SavedLayout(
                             WallPoint(f[4].toFloat(), f[5].toFloat()), WallPoint(f[6].toFloat(), f[7].toFloat()),
                         )
                         "w" -> walls[f[1]] = WallSignature(f[2].toFloat(), f[3].toFloat())
-                        "f" -> fixtures += Fixture(f[1], FixtureKind.valueOf(f[2]), f[3], WallPoint(f[4].toFloat(), f[5].toFloat()))
-                        "c" -> claims += ClearClaim(
-                            f[1], f[2], WallRect(f[3].toFloat(), f[4].toFloat(), f[5].toFloat(), f[6].toFloat()),
-                            f[7].split(',').filter { it.isNotBlank() }.map { ServiceKind.valueOf(it) }.toSet(),
-                        )
+                        // One unreadable fitting or note (e.g. a kind from a newer build) drops only that line.
+                        "f" -> runCatching { Fixture(f[1], FixtureKind.valueOf(f[2]), f[3], WallPoint(f[4].toFloat(), f[5].toFloat())) }
+                            .getOrNull()?.let { fixtures += it }
+                        "c" -> runCatching {
+                            ClearClaim(
+                                f[1], f[2], WallRect(f[3].toFloat(), f[4].toFloat(), f[5].toFloat(), f[6].toFloat()),
+                                f[7].split(',').filter { it.isNotBlank() }.map { ServiceKind.valueOf(it) }.toSet(),
+                            )
+                        }.getOrNull()?.let { claims += it }
                         "n" -> { nextFixture = f[1].toInt(); nextClaim = f[2].toInt() }
                         "r" -> rules = f[1]
                     }

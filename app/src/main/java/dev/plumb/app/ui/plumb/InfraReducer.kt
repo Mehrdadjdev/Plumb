@@ -29,7 +29,16 @@ internal fun reduceInfra(state: PlumbUiState, event: PlumbEvent): PlumbUiState? 
     PlumbEvent.RemoveLastFixture -> {
         val last = state.fixtures.lastOrNull()
         if (last == null) state.copy(message = "No fittings marked yet.")
-        else deriveInfra(state.copy(fixtures = state.fixtures.dropLast(1), message = "Removed the ${last.kind.label.lowercase()}."))
+        else deriveInfra(state.copy(fixtures = state.fixtures.dropLast(1), lastAddWasNote = false, message = "Removed the ${last.kind.label.lowercase()}."))
+    }
+
+    PlumbEvent.RemoveLastNote -> {
+        val last = state.claims.lastOrNull()
+        if (last == null) state.copy(message = "No notes to take back.")
+        else {
+            val next = deriveInfra(state.copy(claims = state.claims.dropLast(1), lastAddWasNote = false))
+            next.copy(message = "Took back the note \"no ${kindsText(last.kinds)}\". Guesses on that wall: ${next.zones.count { it.wallId == last.wallId }}.")
+        }
     }
 
     is PlumbEvent.MarkClear -> state.withoutTools().copy(
@@ -63,7 +72,7 @@ internal fun tapInfra(state: PlumbUiState, wall: Surface, hit: Vec3): PlumbUiSta
     val p = WallPoint(LayoutEngine.snap(wall.along(hit)), LayoutEngine.snap(hit.y - state.room.floorY))
     state.fixtureTool?.let { kind ->
         val f = Fixture("F${state.nextFixtureNumber}", kind, wall.id, p)
-        val next = deriveInfra(state.copy(fixtures = state.fixtures + f, nextFixtureNumber = state.nextFixtureNumber + 1, selectedWallId = wall.id))
+        val next = deriveInfra(state.copy(fixtures = state.fixtures + f, nextFixtureNumber = state.nextFixtureNumber + 1, selectedWallId = wall.id, lastAddWasNote = false))
         val added = next.zones.count { it.wallId == wall.id }
         return next.copy(message = "${kind.label} marked at ${cm(p.height)} cm. $added guessed zone(s) on this wall. Tap another, or pick a different tool.")
     }
@@ -81,7 +90,7 @@ internal fun tapInfra(state: PlumbUiState, wall: Surface, hit: Vec3): PlumbUiSta
 private fun addClaim(state: PlumbUiState, wall: Surface, rect: WallRect, kinds: Set<ServiceKind>): PlumbUiState {
     val claim = ClearClaim("C${state.nextClaimNumber}", wall.id, rect, kinds)
     val before = state.zones.count { it.wallId == wall.id }
-    val next = deriveInfra(state.copy(claims = state.claims + claim, nextClaimNumber = state.nextClaimNumber + 1, selectedWallId = wall.id))
+    val next = deriveInfra(state.copy(claims = state.claims + claim, nextClaimNumber = state.nextClaimNumber + 1, selectedWallId = wall.id, lastAddWasNote = true))
     val after = next.zones.count { it.wallId == wall.id }
     return next.copy(
         message = "Noted: no ${kindsText(kinds)} in ${cm(rect.width)} × ${cm(rect.height)} cm here. " +

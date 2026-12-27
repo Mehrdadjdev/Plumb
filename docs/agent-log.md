@@ -116,3 +116,10 @@ official rules, real-headset testing and the final video edit.
   events refreshed the zones but not the install plan. Fixed (results go through `derive`) with a
   regression test that also covers the reverse case (a new fitting must flag existing holes).
 - Emulator: no speech recognizer or TTS, so voice is untested. Eye-hand taps hit the view centre.
+- Independent review (CHANGES REQUESTED) found: loose phrases ("nothing", "no power sockets on
+  this wall", "no, there are pipes") cleared whole walls; no way to undo a note; guessed holes drawn
+  like traced ones; BS 7671 missing in-line bands for switches, lights and the fuse box; notes moved
+  to a same-size wall; voice in the system language; TTS could speak into the open mic. All fixed
+  with tests (80): whole-wall notes need a yes, questions / bare "no" never count, "next wall" lets
+  go of the wall, undo note, broken-tick marks for guessed holes, BS in-line bands, notes wait for
+  their own wall, English voice, no speaking while listening, mic/recognition notices.

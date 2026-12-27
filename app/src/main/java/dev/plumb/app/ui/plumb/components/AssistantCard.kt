@@ -35,6 +35,7 @@ import dev.plumb.app.ui.plumb.PlumbEvent
 internal fun AssistantCard(
     assistant: AssistantState,
     voice: VoiceStatus,
+    voiceNotice: String?,
     onEvent: (PlumbEvent) -> Unit,
     onTalk: () -> Unit,
 ) {
@@ -69,8 +70,10 @@ internal fun AssistantCard(
                 Text(if (voice == VoiceStatus.UNAVAILABLE) "No voice" else voice.label)
             }
         }
-        if (voice == VoiceStatus.UNAVAILABLE) {
-            Text("This device has no speech service. Use the buttons or type.", style = type.bodySmall, color = colors.labelSecondary)
+        when {
+            voice == VoiceStatus.UNAVAILABLE ->
+                Text("This device has no speech service. Use the buttons or type.", style = type.bodySmall, color = colors.labelSecondary)
+            voiceNotice != null -> Text(voiceNotice, style = type.bodySmall, color = colors.labelSecondary)
         }
     }
 }

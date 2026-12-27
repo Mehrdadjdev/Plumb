@@ -18,6 +18,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pico.spatial.core.container.SpatialViewContent
@@ -143,7 +146,7 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
     val listen = { voice.listen { text -> viewModel.onEvent(PlumbEvent.Say(text)) } }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         Log.i(TAG, "record audio permission granted=$granted")
-        if (granted) listen()
+        if (granted) listen() else voice.micDenied()
     }
     val onTalk = {
         when {
@@ -152,8 +155,17 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
             else -> mic.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
-    val lastLine = uiState.assistant.transcript.lastOrNull()
-    LaunchedEffect(lastLine) {
+    val voiceNotice by voice.notice.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, voice) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) voice.pause() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    // Keyed on the whole transcript so a reply identical to the previous one is still spoken.
+    val transcript = uiState.assistant.transcript
+    LaunchedEffect(transcript) {
+        val lastLine = transcript.lastOrNull()
         if (lastLine != null && !lastLine.fromUser) voice.speak(lastLine.text)
     }
 
@@ -220,7 +232,7 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
         attachments = {
             AttachmentPanel(id = CONTROL_ID, size = controlSize) {
                 PicoTheme {
-                    ControlPanel(uiState, viewModel::onEvent, onRequestPermission = { permission.launch(SPATIAL_DATA) }, voice = voiceStatus, onTalk = onTalk)
+                    ControlPanel(uiState, viewModel::onEvent, onRequestPermission = { permission.launch(SPATIAL_DATA) }, voice = voiceStatus, voiceNotice = voiceNotice, onTalk = onTalk)
                 }
             }
             AttachmentPanel(id = PLAN_ID, size = planSize) { PicoTheme { PlanPanel(uiState) } }
