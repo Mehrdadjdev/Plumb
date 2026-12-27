@@ -23,7 +23,10 @@ import com.pico.spatial.ui.design.ToggleButton
 import com.pico.spatial.ui.foundation.material.backgroundMaterial
 import com.pico.spatial.ui.platform.Material
 import dev.plumb.app.data.room.ScanStatus
+import dev.plumb.app.domain.infra.FixtureKind
+import dev.plumb.app.domain.infra.ZoneRules
 import dev.plumb.app.domain.install.InstallPlanner.cm
+import dev.plumb.app.platform.voice.VoiceStatus
 import dev.plumb.app.domain.model.ServiceKind
 import dev.plumb.app.domain.model.SurfaceKind
 import dev.plumb.app.ui.plumb.Mode
@@ -31,11 +34,17 @@ import dev.plumb.app.ui.plumb.PlumbEvent
 import dev.plumb.app.ui.plumb.PlumbUiState
 
 internal val CONTROL_PANEL_WIDTH = 600.dp
-internal val CONTROL_PANEL_HEIGHT = 760.dp
+internal val CONTROL_PANEL_HEIGHT = 900.dp
 
 /** Main window: mode switcher and the tools for the current mode. Stateless. */
 @Composable
-internal fun ControlPanel(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit, onRequestPermission: () -> Unit) {
+internal fun ControlPanel(
+    state: PlumbUiState,
+    onEvent: (PlumbEvent) -> Unit,
+    onRequestPermission: () -> Unit,
+    voice: VoiceStatus = VoiceStatus.UNAVAILABLE,
+    onTalk: () -> Unit = {},
+) {
     val colors = PicoTheme.colorScheme
     val type = PicoTheme.typography
     Column(
@@ -64,6 +73,7 @@ internal fun ControlPanel(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit, on
                 ) { Text(m.label) }
             }
         }
+        AssistantCard(state.assistant, voice, onEvent, onTalk)
         Column(
             Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -127,6 +137,7 @@ private fun DesignSection(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit) {
             ) { Text("Trace ${kind.label.lowercase()}") }
         }
     }
+    FittingsSection(state, onEvent)
     val u = state.selectedUnit
     if (state.serviceTool != null) {
         Text(
@@ -152,6 +163,48 @@ private fun DesignSection(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { onEvent(PlumbEvent.AutoFillWall) }, enabled = state.selectedWall != null, size = ButtonDefaults.Regular) { Text("Auto-fill this wall") }
         Button(onClick = { onEvent(PlumbEvent.ClearLayout) }, enabled = state.units.isNotEmpty(), size = ButtonDefaults.Regular) { Text("Clear layout") }
+    }
+}
+
+/** Fittings the user shows, the guesses they produce and the "nothing here" notes. */
+@Composable
+private fun FittingsSection(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit) {
+    val colors = PicoTheme.colorScheme
+    val type = PicoTheme.typography
+    Text("Fittings on the wall · guesses what runs behind them", style = type.labelMedium, color = colors.labelTertiary)
+    FixtureKind.entries.chunked(4).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { kind ->
+                ToggleButton(
+                    checked = state.fixtureTool == kind,
+                    onCheckedChange = { onEvent(PlumbEvent.PickFixture(kind)) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(kind.label) }
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ToggleButton(
+            checked = state.clearTool != null,
+            onCheckedChange = { onEvent(PlumbEvent.MarkClear(ServiceKind.entries.toSet())) },
+            modifier = Modifier.weight(1f),
+        ) { Text("Nothing here") }
+        ToggleButton(checked = state.showGuesses, onCheckedChange = { onEvent(PlumbEvent.ShowGuesses(it)) }, modifier = Modifier.weight(1f)) {
+            Text(if (state.showGuesses) "Guesses: shown" else "Guesses: hidden")
+        }
+        Button(onClick = { onEvent(PlumbEvent.RemoveLastFixture) }, enabled = state.fixtures.isNotEmpty(), size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Undo fitting") }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ZoneRules.ALL.forEach { r ->
+            ToggleButton(checked = state.zoneRules.id == r.id, onCheckedChange = { onEvent(PlumbEvent.SetZoneRules(r.id)) }, modifier = Modifier.weight(1f)) { Text(r.label) }
+        }
+    }
+    if (state.fixtures.isNotEmpty() || state.claims.isNotEmpty()) {
+        Text(
+            "${state.fixtures.size} fitting(s) · ${state.zones.size} guessed zone(s) · ${state.claims.size} note(s). " +
+                "Amber = likely cable, blue = likely pipe: guesses, not measurements. No band does not mean safe.",
+            style = type.bodyMediumMultiline, color = colors.labelSecondary,
+        )
     }
 }
 

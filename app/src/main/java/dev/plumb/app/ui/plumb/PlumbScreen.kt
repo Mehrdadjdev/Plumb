@@ -2,7 +2,10 @@ package dev.plumb.app.ui.plumb
 
 import android.content.pm.PackageManager
 import android.util.Log
+import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
+import dev.plumb.app.platform.voice.AndroidVoice
+import dev.plumb.app.platform.voice.VoiceStatus
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -133,6 +136,27 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
         }
     }
 
+    // Assistant voice: optional. Replies are read aloud when a TTS engine exists.
+    val voice = remember { AndroidVoice(context) }
+    DisposableEffect(voice) { onDispose { voice.close() } }
+    val voiceStatus by voice.status.collectAsStateWithLifecycle()
+    val listen = { voice.listen { text -> viewModel.onEvent(PlumbEvent.Say(text)) } }
+    val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        Log.i(TAG, "record audio permission granted=$granted")
+        if (granted) listen()
+    }
+    val onTalk = {
+        when {
+            voiceStatus == VoiceStatus.LISTENING -> voice.stopListening()
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> listen()
+            else -> mic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    val lastLine = uiState.assistant.transcript.lastOrNull()
+    LaunchedEffect(lastLine) {
+        if (lastLine != null && !lastLine.fromUser) voice.speak(lastLine.text)
+    }
+
     LaunchedEffect(scene, uiState) {
         val s = scene ?: return@LaunchedEffect
         s.sync(uiState)
@@ -196,7 +220,7 @@ fun PlumbScreen(viewModel: PlumbViewModel = viewModel(factory = PlumbViewModel.F
         attachments = {
             AttachmentPanel(id = CONTROL_ID, size = controlSize) {
                 PicoTheme {
-                    ControlPanel(uiState, viewModel::onEvent, onRequestPermission = { permission.launch(SPATIAL_DATA) })
+                    ControlPanel(uiState, viewModel::onEvent, onRequestPermission = { permission.launch(SPATIAL_DATA) }, voice = voiceStatus, onTalk = onTalk)
                 }
             }
             AttachmentPanel(id = PLAN_ID, size = planSize) { PicoTheme { PlanPanel(uiState) } }

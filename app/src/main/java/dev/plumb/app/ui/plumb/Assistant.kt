@@ -92,7 +92,7 @@ object Assistant {
             SurveyStep.REVIEW -> when {
                 t.matches(NEXT_WALL) -> {
                     val done = s.assistant.surveyedWalls + listOfNotNull(s.selectedWallId)
-                    s.copy(assistant = s.assistant.copy(surveyedWalls = done)).survey(SurveyStep.PICK_WALL, listOf("I'm at the wall", "Finish"))
+                    s.copy(assistant = s.assistant.copy(surveyedWalls = done)).survey(SurveyStep.PICK_WALL, listOf("Finish"))
                         .reply("Walk to the next wall and tap it.")
                 }
                 t.matches(FINISH) -> finish(s)
@@ -103,11 +103,12 @@ object Assistant {
     }
 
     private fun startSurvey(s: PlumbUiState): PlumbUiState {
-        val st = s.withoutTools().copy(mode = Mode.DESIGN, selectedWallId = null)
+        val st = s.withoutTools().copy(mode = Mode.DESIGN)
             .copy(assistant = s.assistant.copy(surveyedWalls = emptySet()))
-            .survey(SurveyStep.PICK_WALL, listOf("I'm at the wall", "Stop"))
+            .survey(SurveyStep.PICK_WALL, listOfNotNull("This wall".takeIf { s.selectedWall != null }, "Stop"))
+        val current = if (s.selectedWall != null) " Or say \"this wall\" to start with the highlighted one." else ""
         return st.reply(
-            "Let's work out what's inside your walls without a plan. Walk to a wall you want to drill into and tap it. " +
+            "Let's work out what's inside your walls without a plan. Walk to a wall you want to drill into and tap it.$current " +
                 "I'll ask you to show me the sockets, switches and taps on it.",
         )
     }

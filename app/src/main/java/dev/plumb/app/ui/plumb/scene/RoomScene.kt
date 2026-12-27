@@ -27,9 +27,12 @@ import dev.plumb.app.domain.install.InstallPlan
 import dev.plumb.app.domain.install.InstallPlanner
 import dev.plumb.app.domain.model.ServiceKind
 import dev.plumb.app.domain.layout.Finish
+import dev.plumb.app.domain.layout.Conflict
 import dev.plumb.app.domain.layout.LayoutEngine
 import dev.plumb.app.domain.layout.Mount
 import dev.plumb.app.domain.layout.PlacedUnit
+import dev.plumb.app.domain.infra.FixtureKind
+import dev.plumb.app.domain.infra.WallRect
 import dev.plumb.app.domain.model.CurvedWall
 import dev.plumb.app.domain.model.RawMesh
 import dev.plumb.app.domain.model.RoomModel
@@ -109,6 +112,8 @@ internal class RoomScene : AutoCloseable {
     private lateinit var handle: PhysicallyBasedMaterial
     private lateinit var selectedMat: PhysicallyBasedMaterial
     private lateinit var conflictMat: PhysicallyBasedMaterial
+    /** Only a guessed zone is in the way: a softer amber than a measured conflict. */
+    private lateinit var cautionMat: PhysicallyBasedMaterial
     private lateinit var ghost: UnlitMaterial
     private lateinit var ghostActive: UnlitMaterial
     private lateinit var laser: UnlitMaterial
@@ -121,6 +126,14 @@ internal class RoomScene : AutoCloseable {
     private lateinit var waterBand: UnlitMaterial
     private lateinit var power: UnlitMaterial
     private lateinit var powerBand: UnlitMaterial
+    /** Guessed zones, by confidence tier (low, mid, high): faint fills, so they never read like traced lines. */
+    private lateinit var guessPower: List<UnlitMaterial>
+    private lateinit var guessWater: List<UnlitMaterial>
+    private lateinit var guessPowerEdge: UnlitMaterial
+    private lateinit var guessWaterEdge: UnlitMaterial
+    private lateinit var clearFill: UnlitMaterial
+    private lateinit var clearEdge: UnlitMaterial
+    private lateinit var fixtureRim: UnlitMaterial
     private lateinit var guide: UnlitMaterial
     private lateinit var unitBox: MeshResource
     private lateinit var occluderMat: UnlitMaterial
@@ -160,6 +173,7 @@ internal class RoomScene : AutoCloseable {
         handle = pbr(Color4(0.15f, 0.15f, 0.16f, 1f), 0.3f).apply { setMetallic(0.8f) }
         selectedMat = pbr(Color4(0.55f, 0.85f, 1f, 1f), 0.4f).apply { setEmissiveColor(Color4(0.05f, 0.25f, 0.4f, 1f)) }
         conflictMat = pbr(Color4(1f, 0.45f, 0.4f, 1f), 0.5f).apply { setEmissiveColor(Color4(0.35f, 0.04f, 0.02f, 1f)) }
+        cautionMat = pbr(Color4(1f, 0.85f, 0.55f, 1f), 0.5f).apply { setEmissiveColor(Color4(0.25f, 0.15f, 0.0f, 1f)) }
         occluderMat = occluderMaterial()
         ghost = unlit(Color4(0.85f, 0.9f, 1f, 1f), 0.18f)
         ghostActive = unlit(Color4(0.4f, 0.85f, 1f, 1f), 0.45f)
@@ -174,6 +188,13 @@ internal class RoomScene : AutoCloseable {
         waterBand = unlit(Color4(0.15f, 0.55f, 1f, 1f), 0.16f)
         power = unlit(Color4(1f, 0.78f, 0.1f, 1f))
         powerBand = unlit(Color4(1f, 0.78f, 0.1f, 1f), 0.16f)
+        guessPower = listOf(0.16f, 0.26f, 0.38f).map { unlit(Color4(1f, 0.55f, 0.0f, 1f), it) }
+        guessWater = listOf(0.16f, 0.26f, 0.38f).map { unlit(Color4(0.05f, 0.45f, 1f, 1f), it) }
+        guessPowerEdge = unlit(Color4(1f, 0.55f, 0.0f, 1f))
+        guessWaterEdge = unlit(Color4(0.05f, 0.45f, 1f, 1f))
+        clearFill = unlit(Color4(0.2f, 0.9f, 0.45f, 1f), 0.12f)
+        clearEdge = unlit(Color4(0.2f, 0.9f, 0.45f, 1f), 0.85f)
+        fixtureRim = unlit(Color4(1f, 1f, 1f, 1f))
         unitBox = own(MeshResource.createBox(Vector3(1f, 1f, 1f), 0f))
     }
 
@@ -213,7 +234,10 @@ internal class RoomScene : AutoCloseable {
             rebuildUnits(state)
             shownUnitsKey = unitsKey
         }
-        val markersKey = listOf(state.mode, state.plan, state.currentStep, state.room, state.selectedUnitId, state.units, state.services, state.pendingServiceStart)
+        val markersKey = listOf(
+            state.mode, state.plan, state.currentStep, state.room, state.selectedUnitId, state.units, state.services, state.pendingServiceStart,
+            state.fixtures, state.zones, state.claims, state.showGuesses, state.pendingClearStart, state.clearTool,
+        )
         if (markersKey != shownMarkersKey) {
             rebuildMarkers(state)
             shownMarkersKey = markersKey
@@ -322,7 +346,8 @@ internal class RoomScene : AutoCloseable {
                 box(node, "Ghost_${u.id}", size, Vector3(0f, 0f, 0f), if (u.id in activeUnits) ghostActive else ghost)
             } else {
                 val carcass = when {
-                    state.conflictsFor(u.id).isNotEmpty() -> conflictMat
+                    state.conflictsFor(u.id).any { it !is Conflict.InGuessedZone } -> conflictMat
+                    state.conflictsFor(u.id).isNotEmpty() -> cautionMat
                     u.id == state.selectedUnitId -> selectedMat
                     else -> finish(u)
                 }
@@ -339,7 +364,7 @@ internal class RoomScene : AutoCloseable {
         val doorW = (w - 0.006f) / doors
         repeat(doors) { k ->
             val x = -w / 2f + 0.003f + doorW * (k + 0.5f)
-            box(node, "Front_${u.id}_$k", Vector3(doorW - 0.004f, h - 0.006f, 0.018f), Vector3(x, 0f, d / 2f + 0.009f), if (carcass === selectedMat || carcass === conflictMat) carcass else front)
+            box(node, "Front_${u.id}_$k", Vector3(doorW - 0.004f, h - 0.006f, 0.018f), Vector3(x, 0f, d / 2f + 0.009f), if (carcass === selectedMat || carcass === conflictMat || carcass === cautionMat) carcass else front)
             val hx = if (doors == 1) x + doorW / 2f - 0.04f else if (k == 0) x + doorW / 2f - 0.03f else x - doorW / 2f + 0.03f
             val hy = if (u.item.mount == Mount.WALL) -h / 2f + 0.08f else h / 2f - 0.08f
             box(node, "Handle_${u.id}_$k", Vector3(0.012f, 0.14f, 0.02f), Vector3(hx, hy, d / 2f + 0.028f), handle)
@@ -352,10 +377,12 @@ internal class RoomScene : AutoCloseable {
         val floorY = state.room.floorY
         when (state.mode) {
             Mode.INSTALL -> {
+                drawInfra(state, floorY)
                 drawServices(state, floorY)
                 drawInstall(state.plan, state, floorY)
             }
             Mode.DESIGN -> {
+                drawInfra(state, floorY)
                 drawServices(state, floorY)
                 state.selectedUnit?.let { u -> state.room.surface(u.wallId)?.let { drawDimensionGuide(u, it, floorY) } }
             }
@@ -388,6 +415,64 @@ internal class RoomScene : AutoCloseable {
         }
     }
 
+    /**
+     * Fittings, guessed zones and the user's "nothing here" notes. Guesses are a faint fill with
+     * corner brackets (an area, not a route); traced services stay solid lines drawn on top.
+     */
+    private fun drawInfra(state: PlumbUiState, floorY: Float) {
+        if (state.showGuesses) state.zones.forEach { z ->
+            val wall = state.room.surface(z.wallId) ?: return@forEach
+            val tier = when { z.confidence >= 0.6f -> 2; z.confidence >= 0.4f -> 1; else -> 0 }
+            val water = z.kind == ServiceKind.WATER
+            area(wall, z.rect, floorY, 0.004f, "Guess_${z.id}", if (water) guessWater[tier] else guessPower[tier], if (water) guessWaterEdge else guessPowerEdge)
+        }
+        state.claims.forEach { c ->
+            val wall = state.room.surface(c.wallId) ?: return@forEach
+            area(wall, c.rect, floorY, 0.006f, "Clear_${c.id}", clearFill, clearEdge)
+        }
+        state.fixtures.forEach { f ->
+            val wall = state.room.surface(f.wallId) ?: return@forEach
+            val (w, h) = fixtureSize(f.kind)
+            val node = framed(markerLayer, "Fixture_${f.id}", wallPoint(wall, f.point.offset, floorY + f.point.height, 0.012f), wall.right, wall.up, wall.normal)
+            box(node, "FixturePlate_${f.id}", Vector3(w, h, 0.012f), Vector3(0f, 0f, 0f), if (f.kind.service == ServiceKind.WATER) water else power)
+            outline(node, w + 0.012f, h + 0.012f, fixtureRim, 0.006f)
+        }
+        val tool = state.clearTool ?: return
+        state.pendingClearStart?.takeIf { tool.isNotEmpty() }?.let { (wallId, p) ->
+            val wall = state.room.surface(wallId) ?: return
+            val node = framed(markerLayer, "ClearStart", wallPoint(wall, p.offset, floorY + p.height, 0.012f), wall.right, wall.up, wall.normal)
+            box(node, "ClearStartDot", Vector3(0.05f, 0.05f, 0.01f), Vector3(0f, 0f, 0f), clearEdge)
+            pulsing += node
+        }
+    }
+
+    /** A translucent rectangle on [wall] with corner brackets. */
+    private fun area(wall: Surface, r: WallRect, floorY: Float, lift: Float, name: String, fill: Material, edge: Material) {
+        val c = wallPoint(wall, (r.start + r.end) / 2f, floorY + (r.bottom + r.top) / 2f, lift)
+        val node = framed(markerLayer, name, c, wall.right, wall.up, wall.normal)
+        box(node, "${name}_Fill", Vector3(r.width, r.height, 0.002f), Vector3(0f, 0f, 0f), fill)
+        val arm = minOf(0.15f, r.width / 3f, r.height / 3f)
+        val t = 0.012f
+        for (sx in listOf(-1f, 1f)) for (sy in listOf(-1f, 1f)) {
+            val x = sx * r.width / 2f
+            val y = sy * r.height / 2f
+            box(node, "${name}_H$sx$sy", Vector3(arm, t, 0.003f), Vector3(x - sx * arm / 2f, y, 0.002f), edge)
+            box(node, "${name}_V$sx$sy", Vector3(t, arm, 0.003f), Vector3(x, y - sy * arm / 2f, 0.002f), edge)
+        }
+    }
+
+    /** Rough real size of each fitting, so the plates are recognisable by shape. */
+    private fun fixtureSize(kind: FixtureKind): Pair<Float, Float> = when (kind) {
+        FixtureKind.SOCKET -> 0.08f to 0.08f
+        FixtureKind.SWITCH -> 0.08f to 0.10f
+        FixtureKind.WALL_LIGHT -> 0.14f to 0.06f
+        FixtureKind.CONSUMER_UNIT -> 0.30f to 0.40f
+        FixtureKind.SINK -> 0.40f to 0.06f
+        FixtureKind.TOILET -> 0.36f to 0.10f
+        FixtureKind.SHOWER -> 0.10f to 0.10f
+        FixtureKind.RADIATOR -> 0.60f to 0.08f
+    }
+
     private fun drawInstall(plan: InstallPlan, state: PlumbUiState, floorY: Float) {
         val step = plan.steps.getOrNull(state.currentStep)
         plan.lines.forEach { l ->
@@ -417,16 +502,17 @@ internal class RoomScene : AutoCloseable {
             box(cross, "DrillH_${d.id}", Vector3(arm, t, 0.004f), Vector3(0f, 0f, 0f), m)
             box(cross, "DrillV_${d.id}", Vector3(t, arm, 0.004f), Vector3(0f, 0f, 0f), m)
             if (active) box(cross, "DrillHalo_${d.id}", Vector3(0.05f, 0.05f, 0.002f), Vector3(0f, 0f, -0.002f), drillDim)
-            if (d.unsafe) {
+            if (d.unsafe || d.suspicious) {
                 // Hazard: amber frame around the cross, always pulsing, so it reads against pipes and cables.
+                // Inside a guessed zone only: the same frame, dim, so measured and guessed risks differ.
                 val f = 0.11f; val t2 = 0.008f
-                val warn = if (active) drillWarn else drillWarnDim
+                val warn = if (active && d.unsafe) drillWarn else drillWarnDim
                 box(cross, "DrillWarnT_${d.id}", Vector3(f, t2, 0.004f), Vector3(0f, f / 2f, 0.002f), warn)
                 box(cross, "DrillWarnB_${d.id}", Vector3(f, t2, 0.004f), Vector3(0f, -f / 2f, 0.002f), warn)
                 box(cross, "DrillWarnL_${d.id}", Vector3(t2, f, 0.004f), Vector3(-f / 2f, 0f, 0.002f), warn)
                 box(cross, "DrillWarnR_${d.id}", Vector3(t2, f, 0.004f), Vector3(f / 2f, 0f, 0.002f), warn)
             }
-            if (active || d.unsafe) pulsing += cross
+            if (active || d.unsafe || d.suspicious) pulsing += cross
         }
     }
 
