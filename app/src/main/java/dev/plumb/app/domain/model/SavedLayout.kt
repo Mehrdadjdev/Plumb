@@ -1,5 +1,10 @@
 package dev.plumb.app.domain.model
 
+import dev.plumb.app.domain.infra.ClearClaim
+import dev.plumb.app.domain.infra.Fixture
+import dev.plumb.app.domain.infra.FixtureKind
+import dev.plumb.app.domain.infra.WallRect
+
 /** A placed unit as stored between sessions: catalog id instead of the full item. */
 data class SavedUnit(val id: String, val itemId: String, val wallId: String, val offset: Float, val bottom: Float)
 
@@ -23,14 +28,25 @@ data class SavedLayout(
     val nextUnitNumber: Int,
     val nextServiceNumber: Int,
     val walls: Map<String, WallSignature> = emptyMap(),
+    val fixtures: List<Fixture> = emptyList(),
+    val claims: List<ClearClaim> = emptyList(),
+    val nextFixtureNumber: Int = 1,
+    val nextClaimNumber: Int = 1,
+    val zoneRulesId: String? = null,
 ) {
-    val isEmpty: Boolean get() = units.isEmpty() && services.isEmpty()
+    val isEmpty: Boolean get() = units.isEmpty() && services.isEmpty() && fixtures.isEmpty() && claims.isEmpty()
 
     /** Line-based text format (no JSON dependency, so it is unit-testable on the JVM). */
     fun encode(): String = buildString {
         appendLine("plumb-layout|1|$nextUnitNumber|$nextServiceNumber")
         units.forEach { appendLine("u|${it.id}|${it.itemId}|${it.wallId}|${it.offset}|${it.bottom}") }
         services.forEach { appendLine("s|${it.id}|${it.kind.name}|${it.wallId}|${it.a.offset}|${it.a.height}|${it.b.offset}|${it.b.height}") }
+        fixtures.forEach { appendLine("f|${it.id}|${it.kind.name}|${it.wallId}|${it.point.offset}|${it.point.height}") }
+        claims.forEach { c ->
+            appendLine("c|${c.id}|${c.wallId}|${c.rect.start}|${c.rect.end}|${c.rect.bottom}|${c.rect.top}|${c.kinds.joinToString(",") { it.name }}")
+        }
+        appendLine("n|$nextFixtureNumber|$nextClaimNumber")
+        zoneRulesId?.let { appendLine("r|$it") }
         walls.toSortedMap().forEach { (id, sig) -> appendLine("w|$id|${sig.width}|${sig.height}") }
     }
 
@@ -44,6 +60,11 @@ data class SavedLayout(
                 val units = mutableListOf<SavedUnit>()
                 val services = mutableListOf<HiddenService>()
                 val walls = linkedMapOf<String, WallSignature>()
+                val fixtures = mutableListOf<Fixture>()
+                val claims = mutableListOf<ClearClaim>()
+                var nextFixture = 1
+                var nextClaim = 1
+                var rules: String? = null
                 lines.drop(1).map { it.split('|') }.forEach { f ->
                     when (f[0]) {
                         "u" -> units += SavedUnit(f[1], f[2], f[3], f[4].toFloat(), f[5].toFloat())
@@ -52,9 +73,16 @@ data class SavedLayout(
                             WallPoint(f[4].toFloat(), f[5].toFloat()), WallPoint(f[6].toFloat(), f[7].toFloat()),
                         )
                         "w" -> walls[f[1]] = WallSignature(f[2].toFloat(), f[3].toFloat())
+                        "f" -> fixtures += Fixture(f[1], FixtureKind.valueOf(f[2]), f[3], WallPoint(f[4].toFloat(), f[5].toFloat()))
+                        "c" -> claims += ClearClaim(
+                            f[1], f[2], WallRect(f[3].toFloat(), f[4].toFloat(), f[5].toFloat(), f[6].toFloat()),
+                            f[7].split(',').filter { it.isNotBlank() }.map { ServiceKind.valueOf(it) }.toSet(),
+                        )
+                        "n" -> { nextFixture = f[1].toInt(); nextClaim = f[2].toInt() }
+                        "r" -> rules = f[1]
                     }
                 }
-                SavedLayout(units, services, head[2].toInt(), head[3].toInt(), walls)
+                SavedLayout(units, services, head[2].toInt(), head[3].toInt(), walls, fixtures, claims, nextFixture, nextClaim, rules)
             }.getOrNull()
         }
     }

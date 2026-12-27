@@ -57,6 +57,10 @@ sealed interface Conflict {
     data class NearService(override val unitId: String, val kind: dev.plumb.app.domain.model.ServiceKind, val distanceCm: Int) : Conflict {
         override val message = "Fixing hole $distanceCm cm from a ${kind.label.lowercase()}"
     }
+    /** A fixing hole inside a zone guessed from fittings: a warning, not a measured hazard. */
+    data class InGuessedZone(override val unitId: String, val kind: dev.plumb.app.domain.model.ServiceKind) : Conflict {
+        override val message = "Fixing hole in a guessed ${kind.label.lowercase()} zone, check with a detector"
+    }
     data class HitsFurniture(override val unitId: String, val surfaceId: String) : Conflict {
         override val message = "Runs into existing furniture"
     }

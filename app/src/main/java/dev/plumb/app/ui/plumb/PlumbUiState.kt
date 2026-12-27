@@ -2,6 +2,11 @@ package dev.plumb.app.ui.plumb
 
 import dev.plumb.app.data.room.ScanStatus
 import dev.plumb.app.domain.geom.Vec3
+import dev.plumb.app.domain.infra.ClearClaim
+import dev.plumb.app.domain.infra.Fixture
+import dev.plumb.app.domain.infra.FixtureKind
+import dev.plumb.app.domain.infra.InferredZone
+import dev.plumb.app.domain.infra.ZoneRules
 import dev.plumb.app.domain.install.InstallPlan
 import dev.plumb.app.domain.install.InstallPlanner
 import dev.plumb.app.domain.layout.AutoFill
@@ -60,6 +65,23 @@ data class PlumbUiState(
     val panelsFollow: Boolean = false,
     /** Bumped by "Bring panels here"; the scene re-centres the panels on each change. */
     val panelRecall: Int = 0,
+    /** Sockets, switches, sinks… the user showed on walls. */
+    val fixtures: List<Fixture> = emptyList(),
+    val parkedFixtures: List<Fixture> = emptyList(),
+    /** The user's own "nothing runs here" knowledge. */
+    val claims: List<ClearClaim> = emptyList(),
+    val parkedClaims: List<ClearClaim> = emptyList(),
+    /** Where pipes and cables probably run, guessed from [fixtures] minus [claims]. Derived. */
+    val zones: List<InferredZone> = emptyList(),
+    val zoneRules: ZoneRules = ZoneRules.DIN_18015_3,
+    val showGuesses: Boolean = true,
+    /** When set, wall taps in DESIGN mark a fitting of this kind. */
+    val fixtureTool: FixtureKind? = null,
+    /** When set, two wall taps mark a stretch where none of these services run. */
+    val clearTool: Set<ServiceKind>? = null,
+    val pendingClearStart: Pair<String, WallPoint>? = null,
+    val nextFixtureNumber: Int = 1,
+    val nextClaimNumber: Int = 1,
 ) {
     val selectedWall get() = room.surface(selectedWallId)
     val selectedItem get() = catalog.firstOrNull { it.id == selectedItemId }
@@ -92,6 +114,16 @@ sealed interface PlumbEvent {
     data class RestoreLayout(val layout: SavedLayout) : PlumbEvent
     data class SetPanelsFollow(val follow: Boolean) : PlumbEvent
     data object BringPanels : PlumbEvent
+    /** Next wall taps mark fittings of [kind]. */
+    data class PickFixture(val kind: FixtureKind) : PlumbEvent
+    data object RemoveLastFixture : PlumbEvent
+    /** Next two wall taps mark a stretch carrying none of [kinds]. */
+    data class MarkClear(val kinds: Set<ServiceKind>) : PlumbEvent
+    /** The whole of [wallId] (default: the selected wall) carries none of [kinds]. */
+    data class DeclareWallClear(val kinds: Set<ServiceKind>, val wallId: String? = null) : PlumbEvent
+    data object ClearInfrastructure : PlumbEvent
+    data class SetZoneRules(val id: String) : PlumbEvent
+    data class ShowGuesses(val show: Boolean) : PlumbEvent
     data class GoToStep(val index: Int) : PlumbEvent
     data object CompleteStep : PlumbEvent
     data object ResetSteps : PlumbEvent
@@ -122,7 +154,7 @@ fun reduce(state: PlumbUiState, event: PlumbEvent): PlumbUiState = when (event) 
             Mode.DESIGN -> if (state.selectedWallId == null) "Tap a wall first, then pick a unit." else "Pick a unit, then tap the wall where it goes."
             Mode.INSTALL -> if (state.units.isEmpty()) "Add units in Design first." else "Follow the steps. Markers show where to work."
         }
-        state.copy(mode = event.mode, message = msg, serviceTool = null, pendingServiceStart = null, currentStep = state.currentStep.coerceAtMost((state.plan.steps.size - 1).coerceAtLeast(0)))
+        state.copy(mode = event.mode, message = msg, serviceTool = null, pendingServiceStart = null, fixtureTool = null, clearTool = null, pendingClearStart = null, currentStep = state.currentStep.coerceAtMost((state.plan.steps.size - 1).coerceAtLeast(0)))
     }
 
     is PlumbEvent.SelectWall ->
@@ -132,11 +164,11 @@ fun reduce(state: PlumbUiState, event: PlumbEvent): PlumbUiState = when (event) 
     is PlumbEvent.PickItem -> {
         val item = state.catalog.firstOrNull { it.id == event.itemId }
         if (item == null) state
-        else state.copy(selectedItemId = item.id, serviceTool = null, pendingServiceStart = null, mode = Mode.DESIGN, message = "Tap the wall where the ${item.name} goes.")
+        else state.withoutTools().copy(selectedItemId = item.id, mode = Mode.DESIGN, message = "Tap the wall where the ${item.name} goes.")
     }
 
-    is PlumbEvent.PickService -> state.copy(
-        serviceTool = event.kind, pendingServiceStart = null, selectedItemId = null, mode = Mode.DESIGN,
+    is PlumbEvent.PickService -> state.withoutTools().copy(
+        serviceTool = event.kind, mode = Mode.DESIGN,
         message = "Tap where the ${event.kind.label.lowercase()} starts on the wall.",
     )
 
@@ -150,6 +182,9 @@ fun reduce(state: PlumbUiState, event: PlumbEvent): PlumbUiState = when (event) 
     )
 
     PlumbEvent.BringPanels -> state.copy(panelRecall = state.panelRecall + 1)
+
+    is PlumbEvent.PickFixture, PlumbEvent.RemoveLastFixture, is PlumbEvent.MarkClear, is PlumbEvent.DeclareWallClear,
+    PlumbEvent.ClearInfrastructure, is PlumbEvent.SetZoneRules, is PlumbEvent.ShowGuesses -> reduceInfra(state, event) ?: state
 
     PlumbEvent.ClearServices -> derive(state.copy(services = emptyList(), parkedServices = emptyList(), pendingServiceStart = null, message = "Hidden services cleared."))
 
@@ -187,6 +222,7 @@ fun reduce(state: PlumbUiState, event: PlumbEvent): PlumbUiState = when (event) 
 
 private fun tapWall(state: PlumbUiState, event: PlumbEvent.TapWall): PlumbUiState {
     val wall = state.room.surface(event.wallId) ?: return state
+    tapInfra(state, wall, event.hit)?.let { return it }
     state.serviceTool?.takeIf { state.mode == Mode.DESIGN }?.let { return traceService(state, wall, it, event.hit) }
     val item = state.selectedItem
     if (state.mode != Mode.DESIGN || item == null) {
@@ -221,21 +257,26 @@ private fun autoFill(state: PlumbUiState): PlumbUiState {
 }
 
 private fun restore(state: PlumbUiState, saved: SavedLayout): PlumbUiState {
-    if (state.units.isNotEmpty() || state.services.isNotEmpty()) return state
+    if (state.units.isNotEmpty() || state.services.isNotEmpty() || state.fixtures.isNotEmpty() || state.claims.isNotEmpty()) return state
     val parked = state.copy(
-        units = emptyList(), services = emptyList(),
+        units = emptyList(), services = emptyList(), fixtures = emptyList(), claims = emptyList(),
         parkedUnits = saved.units, parkedServices = saved.services,
+        parkedFixtures = saved.fixtures, parkedClaims = saved.claims,
+        nextFixtureNumber = maxOf(saved.nextFixtureNumber, state.nextFixtureNumber),
+        nextClaimNumber = maxOf(saved.nextClaimNumber, state.nextClaimNumber),
+        zoneRules = saved.zoneRulesId?.let { ZoneRules.byId(it) } ?: state.zoneRules,
         wallSignatures = state.wallSignatures + saved.walls,
         nextUnitNumber = maxOf(saved.nextUnitNumber, state.nextUnitNumber),
         nextServiceNumber = maxOf(saved.nextServiceNumber, state.nextServiceNumber),
     )
     val next = attach(parked, state.room)
-    if (next.units.isEmpty() && next.services.isEmpty()) return next.copy(message = state.message)
-    val waiting = next.parkedUnits.size + next.parkedServices.size
+    if (next.units.isEmpty() && next.services.isEmpty() && next.fixtures.isEmpty() && next.claims.isEmpty()) return next.copy(message = state.message)
+    val waiting = next.parkedUnits.size + next.parkedServices.size + next.parkedFixtures.size + next.parkedClaims.size
+    val infra = if (next.fixtures.isEmpty()) "" else ", ${next.fixtures.size} fitting(s)"
     return derive(
         next.copy(
-            selectedWallId = next.units.firstOrNull()?.wallId ?: next.services.first().wallId,
-            message = "Restored your last layout: ${next.units.size} unit(s), ${next.services.size} traced service(s)." +
+            selectedWallId = next.units.firstOrNull()?.wallId ?: next.services.firstOrNull()?.wallId ?: next.fixtures.firstOrNull()?.wallId ?: next.claims.first().wallId,
+            message = "Restored your last layout: ${next.units.size} unit(s), ${next.services.size} traced service(s)$infra." +
                 if (waiting > 0) " $waiting item(s) wait for their wall." else "",
         )
     )
@@ -249,7 +290,7 @@ private fun restore(state: PlumbUiState, saved: SavedLayout): PlumbUiState {
 internal fun attach(state: PlumbUiState, room: RoomModel): PlumbUiState {
     val sigs = HashMap(state.wallSignatures)
     // Learn sizes from the room the items were last seen on.
-    (state.units.map { it.wallId } + state.services.map { it.wallId }).forEach { id ->
+    (state.units.map { it.wallId } + state.services.map { it.wallId } + state.fixtures.map { it.wallId } + state.claims.map { it.wallId }).forEach { id ->
         state.room.surface(id)?.let { sigs[id] = WallSignature.of(it) }
     }
     val liveWalls = room.walls
@@ -288,12 +329,33 @@ internal fun attach(state: PlumbUiState, room: RoomModel): PlumbUiState {
             else -> { services += s.copy(wallId = t); moved++ }
         }
     }
+    val fixtures = ArrayList<Fixture>()
+    val parkedFixtures = ArrayList<Fixture>()
+    (state.fixtures + state.parkedFixtures).forEach { f ->
+        val t = target(f.wallId)
+        when {
+            t == null -> parkedFixtures += f
+            t == f.wallId -> fixtures += f
+            else -> { fixtures += f.copy(wallId = t); moved++ }
+        }
+    }
+    val claims = ArrayList<ClearClaim>()
+    val parkedClaims = ArrayList<ClearClaim>()
+    (state.claims + state.parkedClaims).forEach { c ->
+        val t = target(c.wallId)
+        when {
+            t == null -> parkedClaims += c
+            t == c.wallId -> claims += c
+            else -> { claims += c.copy(wallId = t); moved++ }
+        }
+    }
     // Keep sizes only for walls still referenced, under their current ids too.
-    val referenced = (placed.map { it.wallId } + services.map { it.wallId } + parkedUnits.map { it.wallId } + parkedServices.map { it.wallId }).toSet()
+    val referenced = (placed.map { it.wallId } + services.map { it.wallId } + parkedUnits.map { it.wallId } + parkedServices.map { it.wallId } +
+        (fixtures + parkedFixtures).map { it.wallId } + (claims + parkedClaims).map { it.wallId }).toSet()
     referenced.forEach { id -> room.surface(id)?.let { sigs[id] = WallSignature.of(it) } }
     val keptSigs = sigs.filterKeys { it in referenced }
-    val parkedNow = parkedUnits.size + parkedServices.size
-    val parkedBefore = state.parkedUnits.size + state.parkedServices.size
+    val parkedNow = parkedUnits.size + parkedServices.size + parkedFixtures.size + parkedClaims.size
+    val parkedBefore = state.parkedUnits.size + state.parkedServices.size + state.parkedFixtures.size + state.parkedClaims.size
     val message = when {
         moved > 0 -> "Wall found again under a new scan: moved $moved item(s) back onto it" +
             (if (duplicates > 0) ", skipped $duplicates duplicate cabinet(s)." else ".")
@@ -306,6 +368,10 @@ internal fun attach(state: PlumbUiState, room: RoomModel): PlumbUiState {
         services = services,
         parkedUnits = parkedUnits,
         parkedServices = parkedServices,
+        fixtures = fixtures,
+        parkedFixtures = parkedFixtures,
+        claims = claims,
+        parkedClaims = parkedClaims,
         wallSignatures = keptSigs,
         selectedWallId = selected,
         selectedUnitId = state.selectedUnitId?.takeIf { id -> placed.any { it.id == id } },
@@ -319,9 +385,11 @@ private fun unitNumber(id: String): Int = id.drop(1).toIntOrNull() ?: Int.MAX_VA
 fun PlumbUiState.toSaved(): SavedLayout {
     val units = units.map { SavedUnit(it.id, it.item.id, it.wallId, it.offset, it.bottom) } + parkedUnits
     val services = services + parkedServices
-    val ids = (units.map { it.wallId } + services.map { it.wallId }).toSet()
+    val fixtures = fixtures + parkedFixtures
+    val claims = claims + parkedClaims
+    val ids = (units.map { it.wallId } + services.map { it.wallId } + fixtures.map { it.wallId } + claims.map { it.wallId }).toSet()
     val walls = ids.mapNotNull { id -> (room.surface(id)?.let { WallSignature.of(it) } ?: wallSignatures[id])?.let { id to it } }.toMap()
-    return SavedLayout(units, services, nextUnitNumber, nextServiceNumber, walls)
+    return SavedLayout(units, services, nextUnitNumber, nextServiceNumber, walls, fixtures, claims, nextFixtureNumber, nextClaimNumber, zoneRules.id)
 }
 
 private fun traceService(state: PlumbUiState, wall: Surface, kind: ServiceKind, hit: Vec3): PlumbUiState {
@@ -349,15 +417,19 @@ private fun editSelected(state: PlumbUiState, edit: (PlacedUnit, dev.plumb.app.d
 }
 
 /** Recomputes conflicts and the install plan whenever layout or room changes. */
-private fun derive(state: PlumbUiState): PlumbUiState {
-    val plan = InstallPlanner.plan(state.units, state.services)
+private fun derive(input: PlumbUiState): PlumbUiState {
+    val state = deriveInfra(input)
+    val plan = InstallPlanner.plan(state.units, state.services, state.zones)
     val step = state.currentStep.coerceIn(0, (plan.steps.size - 1).coerceAtLeast(0))
     val serviceConflicts = plan.drills.filter { it.unsafe }.groupBy { it.unitId }.map { (unitId, holes) ->
         val worst = holes.minBy { it.hazardDistance }
         Conflict.NearService(unitId, worst.hazard!!, InstallPlanner.cm(worst.hazardDistance))
     }
+    val guessConflicts = plan.drills.filter { it.suspicious }.groupBy { it.unitId }
+        .filterKeys { id -> serviceConflicts.none { it.unitId == id } }
+        .map { (unitId, holes) -> Conflict.InGuessedZone(unitId, holes.maxBy { it.suspect!!.confidence }.suspect!!.kind) }
     return state.copy(
-        conflicts = LayoutEngine.conflicts(state.units, state.room) + serviceConflicts,
+        conflicts = LayoutEngine.conflicts(state.units, state.room) + serviceConflicts + guessConflicts,
         plan = plan,
         currentStep = step,
         doneSteps = if (plan.steps.size != state.plan.steps.size) emptySet() else state.doneSteps,

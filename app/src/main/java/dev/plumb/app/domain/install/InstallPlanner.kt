@@ -1,5 +1,7 @@
 package dev.plumb.app.domain.install
 
+import dev.plumb.app.domain.infra.InferredZone
+import dev.plumb.app.domain.infra.InfraInference
 import dev.plumb.app.domain.layout.Mount
 import dev.plumb.app.domain.layout.PlacedUnit
 import dev.plumb.app.domain.model.HiddenService
@@ -18,8 +20,11 @@ data class DrillPoint(
     /** Nearest hidden service within [InstallPlanner.SERVICE_CLEARANCE_M], if any. */
     val hazard: ServiceKind? = null,
     val hazardDistance: Float = 0f,
+    /** A guessed zone (from fittings, not measured) the hole falls into, when no traced service is near. */
+    val suspect: InferredZone? = null,
 ) {
     val unsafe: Boolean get() = hazard != null
+    val suspicious: Boolean get() = hazard == null && suspect != null
 }
 
 /** A horizontal reference line to mark with a laser level. */
@@ -56,10 +61,12 @@ object InstallPlanner {
     const val DRILL_DIAMETER_MM = 8
     /** Keep fixing holes at least this far from a traced pipe or cable. */
     const val SERVICE_CLEARANCE_M = 0.10f
+    /** A fixing hole this close to a guessed zone counts as inside it (zone edges are rough). */
+    const val SUSPECT_MARGIN_M = 0.03f
 
-    fun plan(units: List<PlacedUnit>, services: List<HiddenService> = emptyList()): InstallPlan {
+    fun plan(units: List<PlacedUnit>, services: List<HiddenService> = emptyList(), zones: List<InferredZone> = emptyList()): InstallPlan {
         if (units.isEmpty()) return InstallPlan.EMPTY
-        val drills = units.flatMap { drillsFor(it) }.map { withHazard(it, services) }
+        val drills = units.flatMap { drillsFor(it) }.map { withSuspect(withHazard(it, services), zones) }
         val lines = linesFor(units, drills)
         val steps = mutableListOf<InstallStep>()
         lines.forEach { l ->
@@ -73,17 +80,22 @@ object InstallPlanner {
             val holes = drills.filter { it.unitId == u.id }
             if (holes.isNotEmpty()) {
                 val risky = holes.filter { it.unsafe }.minByOrNull { it.hazardDistance }
+                val guessed = holes.filter { it.suspicious }.maxByOrNull { it.suspect!!.confidence }?.suspect
                 val fix = "Plug, then fix the ${if (u.item.mount == Mount.FLOOR) "anti-tip bracket" else "hanging rail"}."
                 steps += InstallStep(
                     steps.size,
-                    (if (risky != null) "⚠ " else "") + "Drill ${holes.size} × Ø$DRILL_DIAMETER_MM mm for ${u.item.name}",
-                    if (risky != null) {
-                        run {
+                    (if (risky != null || guessed != null) "⚠ " else "") + "Drill ${holes.size} × Ø$DRILL_DIAMETER_MM mm for ${u.item.name}",
+                    when {
+                        risky != null -> {
                             val what = risky.hazard!!.label.lowercase()
                             val where = if (cm(risky.hazardDistance) < 2) "right on the $what" else "${cm(risky.hazardDistance)} cm from the $what"
                             "A hole is $where (amber frame). Move the unit or confirm with a detector before drilling. $fix"
                         }
-                    } else "Red markers. $fix",
+                        guessed != null ->
+                            "A hole is inside a guessed ${guessed.kind.label.lowercase()} zone (${guessed.provenance.label}, not measured). " +
+                                "Check with a detector before drilling. $fix"
+                        else -> "Red markers. No known or guessed services here, but nothing is certain: use a detector. $fix"
+                    },
                     drillIds = holes.map { it.id },
                 )
             }
@@ -120,6 +132,12 @@ object InstallPlanner {
         val nearest = services.filter { it.wallId == d.wallId }.minByOrNull { it.distanceTo(p) } ?: return d
         val dist = nearest.distanceTo(p)
         return if (dist < SERVICE_CLEARANCE_M) d.copy(hazard = nearest.kind, hazardDistance = dist) else d
+    }
+
+    internal fun withSuspect(d: DrillPoint, zones: List<InferredZone>): DrillPoint {
+        if (d.unsafe || zones.isEmpty()) return d
+        val z = InfraInference.strongestAt(zones, d.wallId, WallPoint(d.offset, d.height), SUSPECT_MARGIN_M) ?: return d
+        return d.copy(suspect = z)
     }
 
     /** One line per wall and fixing height (within 1 cm), spanning its drill points. */
