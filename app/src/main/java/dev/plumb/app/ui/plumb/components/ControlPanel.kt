@@ -293,8 +293,20 @@ private fun RoomSourceSection(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit
             Button(onClick = { onEvent(PlumbEvent.CloseRoom) }, enabled = state.cornerChain >= 2, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Close room") }
             Button(onClick = { onEvent(PlumbEvent.UndoManualWall) }, enabled = state.manualWalls.isNotEmpty(), size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Undo wall") }
         }
+        // The launch point is not always on the floor: let the user line the floor tint up first.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onEvent(PlumbEvent.NudgeFloor(-FLOOR_STEP_M)) }, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Floor down 5 cm") }
+            Button(onClick = { onEvent(PlumbEvent.NudgeFloor(FLOOR_STEP_M)) }, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Floor up 5 cm") }
+        }
     } else if (state.manualWalls.isNotEmpty()) {
+        Text(
+            "Hand-drawn walls are kept where you drew them. If they no longer line up with the real walls " +
+                "(the headset re-centred), remove them and draw again before you drill.",
+            style = type.bodySmall, color = colors.labelSecondary,
+        )
         Button(onClick = { onEvent(PlumbEvent.ClearManualWalls) }, size = ButtonDefaults.Regular) { Text("Remove hand-drawn walls") }
     }
     notice?.let { Text(it, style = type.bodySmall, color = colors.labelSecondary) }
 }
+
+private const val FLOOR_STEP_M = 0.05f

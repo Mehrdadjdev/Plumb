@@ -55,12 +55,28 @@ internal fun reduceManualWalls(state: PlumbUiState, event: PlumbEvent): PlumbUiS
 
     is PlumbEvent.LaunchFloor -> state.copy(launchFloor = event.at)
 
+    is PlumbEvent.NudgeFloor -> {
+        val d = event.deltaM
+        fun Vec3.up() = Vec3(x, y + d, z)
+        val next = state.copy(
+            floorNudge = state.floorNudge + d,
+            manualWalls = state.manualWalls.map { it.copy(a = it.a.up(), b = it.b.up()) },
+            firstCorner = state.firstCorner?.up(), lastCorner = state.lastCorner?.up(),
+        )
+        next.copy(message = "Drawing floor ${if (next.floorNudge >= 0f) "+" else ""}${InstallPlanner.cm(next.floorNudge)} cm. Line the floor tint up with the real floor.")
+    }
+
     else -> null
 }
 
 /** Floor height for drawing: the scanned (or hand-made) floor, else the floor under the user at launch. */
 val PlumbUiState.drawFloorY: Float
-    get() = if (room.surfaces.any { it.kind == SurfaceKind.FLOOR }) room.floorY else launchFloor?.y ?: room.floorY
+    get() {
+        // A scanned floor wins; the hand-made floor follows the walls, so it doesn't count.
+        val scanned = room.surfaces.filter { it.kind == SurfaceKind.FLOOR && !ManualWall.isManual(it.id) }
+        val base = if (scanned.isNotEmpty()) scanned.minOf { it.center.y } else launchFloor?.y ?: 0f
+        return base + floorNudge
+    }
 
 internal fun tapFloor(state: PlumbUiState, hit: Vec3): PlumbUiState {
     if (!state.wallTool) return state

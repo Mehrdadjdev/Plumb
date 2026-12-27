@@ -40,7 +40,9 @@ data class SavedLayout(
     val manualWalls: List<ManualWall> = emptyList(),
     val nextManualWallNumber: Int = 1,
 ) {
-    val isEmpty: Boolean get() = units.isEmpty() && services.isEmpty() && fixtures.isEmpty() && claims.isEmpty() && manualWalls.isEmpty()
+    val isEmpty: Boolean get() = !hasWork && manualWalls.isEmpty()
+    /** Anything placed or marked on walls (hand-drawn walls alone are not work to restore onto). */
+    val hasWork: Boolean get() = units.isNotEmpty() || services.isNotEmpty() || fixtures.isNotEmpty() || claims.isNotEmpty()
 
     /** Line-based text format (no JSON dependency, so it is unit-testable on the JVM). */
     fun encode(): String = buildString {

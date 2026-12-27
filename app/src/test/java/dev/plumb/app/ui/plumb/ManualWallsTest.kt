@@ -4,6 +4,7 @@ import dev.plumb.app.data.catalog.LocalCatalogRepository
 import dev.plumb.app.domain.ScanFixture
 import dev.plumb.app.domain.geom.Vec3
 import dev.plumb.app.domain.model.SavedLayout
+import dev.plumb.app.domain.infra.FixtureKind
 import dev.plumb.app.domain.model.SurfaceKind
 import dev.plumb.app.domain.room.ManualRoom
 import dev.plumb.app.domain.room.ManualWall
@@ -101,6 +102,36 @@ class ManualWallsTest {
         assertEquals(placed.units.single().wallId, relaunched.units.single().wallId)
         // Old saves (no "h" lines) still read.
         assertNotNull(SavedLayout.decode("plumb-layout|1|1|1\n"))
+    }
+
+    @Test
+    fun autoFillAndGuessesWorkOnAHandDrawnWall() {
+        val s = drawn.withRoom()
+        val back = s.room.walls.first { abs(it.center.z + 1.5f) < 0.01f }
+        val filled = s.then(PlumbEvent.SetMode(Mode.DESIGN), PlumbEvent.TapWall(back.id, back.center), PlumbEvent.AutoFillWall)
+        assertTrue("auto-fill places units on a 4 m hand-drawn wall", filled.units.size >= 4)
+        assertTrue(filled.units.all { it.wallId == back.id })
+        val withSocket = filled.then(PlumbEvent.PickFixture(FixtureKind.SOCKET), PlumbEvent.TapWall(back.id, Vec3(1.5f, 0.7f, -1.5f)))
+        assertTrue("a socket on a hand-drawn wall makes guessed zones", withSocket.zones.isNotEmpty())
+    }
+
+    @Test
+    fun floorNudgeMovesTheDrawingFloorAndTheWalls() {
+        val s = drawn.withRoom().then(PlumbEvent.NudgeFloor(-0.05f), PlumbEvent.NudgeFloor(-0.05f))
+        assertEquals(-0.1f, s.floorNudge, 1e-4f)
+        assertTrue(s.manualWalls.all { abs(it.a.y - 0.3f) < 1e-4f && abs(it.b.y - 0.3f) < 1e-4f })
+        assertEquals("before the room is rebuilt the drawing floor already follows the nudge", 0.3f, s.drawFloorY, 1e-4f)
+        assertEquals(0.3f, s.withRoom().room.floorY, 1e-3f)
+    }
+
+    @Test
+    fun handDrawnWallsAloneAreNotWorkThatReplacesAPendingRestore() {
+        // The ViewModel puts saved walls back at startup; only placed work may supersede the saved layout.
+        val wallsOnly = start.copy(manualWalls = drawn.manualWalls).toSaved()
+        assertFalse(wallsOnly.isEmpty)
+        assertFalse(wallsOnly.hasWork)
+        assertTrue(drawn.withRoom().then(PlumbEvent.SetMode(Mode.DESIGN), PlumbEvent.PickItem("wall60"))
+            .let { s -> s.then(PlumbEvent.TapWall(s.room.walls.first().id, s.room.walls.first().center)) }.toSaved().hasWork)
     }
 
     /**

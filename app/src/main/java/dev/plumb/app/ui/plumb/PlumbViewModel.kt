@@ -91,7 +91,8 @@ class PlumbViewModel(
             .debounce(SAVE_DEBOUNCE_MS)
             .onEach { saved ->
                 // New work supersedes a saved layout whose walls never came back.
-                if (pendingRestore != null && !saved.isEmpty) pendingRestore = null
+                // Hand-drawn walls are put back at startup, so they alone don't count as new work.
+                if (pendingRestore != null && saved.hasWork) pendingRestore = null
                 if (pendingRestore == null) layouts.save(saved)
             }
             .launchIn(viewModelScope)

@@ -86,6 +86,8 @@ data class PlumbUiState(
     val cornerChain: Int = 0,
     /** Floor point under the user at launch (Stage origin in tracking space). */
     val launchFloor: Vec3? = null,
+    /** User correction to the floor height used for drawing (the launch point is not always on the floor). */
+    val floorNudge: Float = 0f,
     /** Where pipes and cables probably run, guessed from [fixtures] minus [claims]. Derived. */
     val zones: List<InferredZone> = emptyList(),
     val zoneRules: ZoneRules = ZoneRules.DIN_18015_3,
@@ -146,6 +148,8 @@ sealed interface PlumbEvent {
     data object CloseRoom : PlumbEvent
     data object UndoManualWall : PlumbEvent
     data object ClearManualWalls : PlumbEvent
+    /** Moves the drawing floor (and the hand-drawn walls) up or down. */
+    data class NudgeFloor(val deltaM: Float) : PlumbEvent
     /** Platform: where the floor is under the user at launch. */
     data class LaunchFloor(val at: Vec3) : PlumbEvent
     data class SetZoneRules(val id: String) : PlumbEvent
@@ -220,7 +224,7 @@ private fun reduceCore(state: PlumbUiState, event: PlumbEvent): PlumbUiState = w
     // Full derive, not just the zones: drill warnings and conflicts must follow every fitting or note at once.
     PlumbEvent.ClearInfrastructure, is PlumbEvent.SetZoneRules, is PlumbEvent.ShowGuesses -> reduceInfra(state, event)?.let(::derive) ?: state
 
-    is PlumbEvent.DrawWalls, PlumbEvent.CloseRoom, PlumbEvent.UndoManualWall, PlumbEvent.ClearManualWalls,
+    is PlumbEvent.DrawWalls, PlumbEvent.CloseRoom, PlumbEvent.UndoManualWall, PlumbEvent.ClearManualWalls, is PlumbEvent.NudgeFloor,
     is PlumbEvent.LaunchFloor -> reduceManualWalls(state, event) ?: state
 
     PlumbEvent.ClearServices -> derive(state.copy(services = emptyList(), parkedServices = emptyList(), pendingServiceStart = null, message = "Hidden services cleared."))
@@ -480,7 +484,7 @@ private fun scanMessage(room: RoomModel, selectedWallId: String?, status: ScanSt
     return when {
         walls == 0 && status == ScanStatus.IDLE -> "Waiting for spatial data permission…"
         walls == 0 && status == ScanStatus.NEEDS_PERMISSION -> "Spatial data permission is needed to see your walls."
-        walls == 0 -> "Looking for walls… look around slowly."
+        walls == 0 -> "No walls yet. Run the headset's room setup, or draw the walls by hand."
         selectedWallId == null -> "Found $walls walls${roomExtras(room)}. Tap the wall you want to work on."
         else -> wallMessage(room, selectedWallId)
     }

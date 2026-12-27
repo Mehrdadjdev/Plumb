@@ -9,7 +9,8 @@
 | Real headset | Whatever the headset knows about the room. If the room was never set up on the headset, or was set up badly, there may be few or no walls |
 
 Plumb used to wait forever ("Looking for walls… look around slowly."), so a room with no data
-was a dead end.
+was a dead end. With 0 walls it now says "No walls yet. Run the headset's room setup, or draw the
+walls by hand."
 
 ## What we know (and what we don't)
 
@@ -55,6 +56,16 @@ was a dead end.
    assistant understands "draw walls", "close the room", "undo wall" and "clear drawn walls".
    Hand-drawn walls are labelled "by hand" in the panel: they are measured by taps, not scanned.
 
+   **Floor height.** Corners go on the scanned floor when there is one. Without one, Plumb uses the
+   launch point (Stage origin), which is *not* always the floor: on the emulator it is at y = 0
+   while the scanned floor of the built-in room is at y = 0.40. So the panel has *Floor down 5 cm* /
+   *Floor up 5 cm* to line the floor tint up with the real floor; they move the hand-drawn walls too.
+   Drill and cabinet heights are measured from this floor, so check it before drilling.
+
+   **Limit.** Hand-drawn walls are saved in tracking coordinates. If the headset re-centres between
+   sessions they come back in the wrong place. The panel says so and offers *Remove hand-drawn
+   walls*; anchoring them to a `WorldTrackingManager` anchor is the next step.
+
 Code: `domain/room/ManualWalls.kt`, `ui/plumb/ManualWallReducer.kt`,
 `platform/room/RoomSetupLauncher.kt`, the floor pad in `RoomScene.rebuildFloorPad`, and
 `RoomSourceSection` in `ControlPanel.kt`. Tests: `ManualWallsTest`.
@@ -64,7 +75,7 @@ Code: `domain/room/ManualWalls.kt`, `ui/plumb/ManualWallReducer.kt`,
 Screenshots in `research/plumb/manual-walls/`. The background is
 `custom-background-pano.png`, made with `make_pano.py`.
 
-1. `01-empty.png`: custom background, 0 walls. The panel offers *Run room setup* and
+1. `01-empty.png`: custom background, 0 walls (taken before the 0-wall message was reworded). The panel offers *Run room setup* and
    *Draw walls by hand*. *Run room setup* logged "no handler" (the emulator has no room capture).
 2. `03-drawing.png`: drawing. The corner post marks the last corner; the blue outline is the new wall.
 3. `04-room-closed.png`: 4 walls, about 3.0 m × 3.6 m, closed by tapping the first corner
@@ -73,14 +84,24 @@ Screenshots in `research/plumb/manual-walls/`. The background is
    bill of materials updated.
 5. `08-install.png`: the install guide (9 steps, level line, drill marks) on the same wall.
 6. Restart: the hand-drawn walls came back after reinstalling the app.
+7. `09-restored-mixed.png` (built-in room): one hand-drawn wall plus a cabinet on a scanned wall;
+   after a relaunch both came back ("14 (1 by hand)").
+
+Bug found by review: a saved layout with hand-drawn walls was put back at startup and then counted
+as "new work", which could cancel the pending restore of the cabinets. Only placed work counts now
+(test + the relaunch above).
 
 Bug found in the demo: the closing tap landed on the first wall's collider (the corner is at the
 wall's base), not the floor, so it did nothing. While drawing, a tap on a wall now counts as a
 floor tap (regression test).
 
-The emulator floor is at tracking y = 0 with the camera about 1.65 m above it. A panorama has no
-depth, so the drawn walls do not line up with the painted walls; on a headset the user taps the
-real corners.
+With the custom background there is no floor, so the drawing floor was the launch point (y = 0),
+with the camera about 1.65 m above it. A panorama has no depth, so the drawn walls do not line up
+with the painted walls; on a headset the user taps the real corners.
+
+Not shown on the emulator: *Run room setup* opening anything (no handler, it showed the fallback
+notice), walls loading after room setup, voice. Auto-fill and guessed zones on hand-drawn walls are
+covered by unit tests only.
 
 ## Still to check on a headset
 
@@ -92,8 +113,6 @@ real corners.
 
 ## Next steps (not built)
 
-- Save hand-drawn walls against a `WorldTrackingManager` anchor, so they stay put if tracking
-  re-centres between sessions (today they are saved in tracking coordinates).
 - Drag a wall's top edge to set its height; mark doors and windows on hand-drawn walls.
 - Mix both sources: draw only the walls the headset missed (it already works, but the panel
   could point at the open sides of the room).
