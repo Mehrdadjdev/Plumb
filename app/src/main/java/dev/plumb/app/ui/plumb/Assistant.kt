@@ -27,6 +27,8 @@ data class AssistantState(
     val smart: Boolean = false,
     /** What the user said that is with Claude right now; its answer is applied only if this still matches. */
     val thinkingAbout: String? = null,
+    /** [ClaudeCommands.situation] when the question went to Claude. */
+    val thinkingIn: String? = null,
 ) {
     val lastReply: String? get() = transcript.lastOrNull { !it.fromUser }?.text
 }
@@ -51,7 +53,7 @@ object Assistant {
     /** The user said (or tapped) [text]. Applies what it asks for and adds the reply. */
     fun hear(state: PlumbUiState, text: String, reduce: (PlumbUiState, PlumbEvent) -> PlumbUiState): PlumbUiState {
         // A new utterance supersedes one still with Claude.
-        val heard = state.copy(assistant = state.assistant.copy(thinkingAbout = null)).withLine(AssistantLine(true, text.trim()))
+        val heard = state.copy(assistant = state.assistant.copy(thinkingAbout = null, thinkingIn = null)).withLine(AssistantLine(true, text.trim()))
         return respond(heard, text, reduce, allowModel = true)
     }
 
@@ -70,15 +72,24 @@ object Assistant {
         val base = state.copy(
             assistant = state.assistant.copy(
                 thinkingAbout = null,
+                thinkingIn = null,
                 transcript = if (waiting != null) state.assistant.transcript.dropLast(1) else state.assistant.transcript,
             ),
         )
+        // The user tapped another wall or unit, or changed mode, while Claude was thinking: its
+        // commands ("delete this", "no cables in this wall") would land on the wrong thing.
+        if (state.assistant.thinkingIn != ClaudeCommands.situation(state)) {
+            return base.reply("You moved on while I was thinking, so I didn't do that. Say it again if you still want it.")
+        }
         if (result.error != null) {
             return base.reply("I couldn't ask Claude (${result.error}). Try a short command such as \"socket\" or \"help\".")
         }
         val commands = ClaudeCommands.sanitise(base, result.commands)
         var s = result.reply?.takeIf { it.isNotBlank() }?.let { base.reply(it.trim()) } ?: base
-        commands.forEach { c -> s = respond(s, c, reduce, allowModel = false) }
+        for (c in commands) {
+            s = respond(s, c, reduce, allowModel = false)
+            if (s.assistant.pendingWallClear != null) break // the user answers this before anything else runs
+        }
         if (commands.isEmpty() && result.reply.isNullOrBlank()) s = s.reply(FALLBACK)
         return s
     }
@@ -101,7 +112,9 @@ object Assistant {
         survey(s, t, reduce)?.let { return it }
         command(s, raw, t, reduce)?.let { return it }
         if (allowModel && s.assistant.smart) {
-            return s.reply(THINKING).let { it.copy(assistant = it.assistant.copy(thinkingAbout = raw.trim())) }
+            return s.reply(THINKING).let {
+                it.copy(assistant = it.assistant.copy(thinkingAbout = raw.trim(), thinkingIn = ClaudeCommands.situation(it)))
+            }
         }
         return s.reply(FALLBACK)
     }

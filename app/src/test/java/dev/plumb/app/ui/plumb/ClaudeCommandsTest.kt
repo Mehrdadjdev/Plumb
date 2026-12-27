@@ -32,9 +32,7 @@ class ClaudeCommandsTest {
         val pickWall = onWall.then(PlumbEvent.Say("find pipes and cables"))
         val showPower = pickWall.then(PlumbEvent.Say("this wall"))
         val review = showPower.then(PlumbEvent.Say("done"), PlumbEvent.Say("done"))
-        val asked = review.then(PlumbEvent.Say("no pipes in this wall"))
-        assertNotNull(asked.assistant.pendingWallClear)
-        val dialogue = listOf(pickWall, showPower, review, asked)
+        val dialogue = listOf(pickWall, showPower, review)
         ClaudeCommands.commands(base).forEach { c ->
             val starts = if (c in ClaudeCommands.DIALOGUE) dialogue else listOf(onWall)
             val replies = starts.map { it.then(PlumbEvent.Say(c)).assistant.lastReply.orEmpty() }
@@ -85,10 +83,11 @@ class ClaudeCommandsTest {
         val heard = "honestly I already checked there's no wiring in there"
         val asked = withSocket.then(
             PlumbEvent.Say(heard),
-            // Even if the model also sent "yes", it is dropped: nobody asked yet.
-            PlumbEvent.Interpreted(heard, Interpretation(listOf("no cables in this wall", "yes"), "Okay.")),
+            // "yes" is never Claude's to send, and nothing after the question runs before the user answers.
+            PlumbEvent.Interpreted(heard, Interpretation(listOf("no cables in this wall", "yes", "next wall"), "Okay.")),
         )
         assertNotNull("Plumb asks before clearing the wall", asked.assistant.pendingWallClear)
+        assertTrue(asked.assistant.lastReply!!.contains("?"))
         assertTrue("guesses are still there", asked.zones.isNotEmpty())
         val confirmed = asked.then(PlumbEvent.Say("yes"))
         assertTrue(confirmed.zones.none { it.wallId == wallId && it.kind == dev.plumb.app.domain.model.ServiceKind.POWER })
@@ -116,5 +115,34 @@ class ClaudeCommandsTest {
         val context = ClaudeCommands.context(smart, "hello")
         assertTrue(context.contains("Walls: 1"))
         assertTrue(context.endsWith("The user said: \"hello\""))
+    }
+
+    @Test
+    fun claudeCannotDeleteUndoOrHideGuesses() {
+        val allowed = ClaudeCommands.commands(base)
+        ClaudeCommands.USER_ONLY.forEach { assertFalse("\"$it\" must not be Claude's to send", it in allowed) }
+        val withUnit = smart.then(PlumbEvent.SetMode(Mode.DESIGN), PlumbEvent.PickItem("wall60"), PlumbEvent.TapWall(wallId, Vec3(0f, 1.8f, -3f)))
+        assertEquals(1, withUnit.units.size)
+        val heard = "get rid of all of it"
+        val after = withUnit.then(
+            PlumbEvent.Say(heard),
+            PlumbEvent.Interpreted(heard, Interpretation(listOf("clear layout", "delete this", "hide guesses"), "Say \"clear layout\" to remove them.")),
+        )
+        assertEquals("units stay", 1, after.units.size)
+        assertEquals("Say \"clear layout\" to remove them.", after.assistant.lastReply)
+        // The user's own words still work.
+        assertTrue(after.then(PlumbEvent.Say("clear layout")).units.isEmpty())
+    }
+
+    @Test
+    fun anAnswerIsDroppedWhenTheSelectionChangedMeanwhile() {
+        val heard = "could you sort out the wiring bit for me"
+        val waiting = smart.then(PlumbEvent.TapWall(wallId, Vec3(0f, 1.5f, -3f)), PlumbEvent.SetMode(Mode.DESIGN), PlumbEvent.Say(heard))
+        assertEquals(Assistant.THINKING, waiting.assistant.lastReply)
+        val switched = waiting.then(PlumbEvent.SetMode(Mode.INSTALL))
+        val late = switched.then(PlumbEvent.Interpreted(heard, Interpretation(listOf("no cables in this wall"), "Okay.")))
+        assertNull(late.assistant.pendingWallClear)
+        assertNull(late.assistant.thinkingAbout)
+        assertTrue(late.assistant.lastReply!!.startsWith("You moved on"))
     }
 }

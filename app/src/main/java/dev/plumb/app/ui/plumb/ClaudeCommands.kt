@@ -15,19 +15,28 @@ object ClaudeCommands {
     const val TOOL_NAME = "run_commands"
     const val MAX_COMMANDS = 6
 
-    /** Commands that only mean something inside the guided survey or right after a question. */
-    val DIALOGUE = listOf("this wall", "done", "next wall", "finish", "stop", "yes", "no")
+    /** Commands that only mean something inside the guided survey. */
+    val DIALOGUE = listOf("this wall", "done", "next wall", "finish", "stop")
+
+    /**
+     * Commands that delete work or hide warnings without a further tap or "yes". Never sent on
+     * Claude's reading of loose speech: the user says them in their own words (the rules catch them).
+     */
+    val USER_ONLY = listOf(
+        "clear layout", "clear services", "clear drawn walls", "delete this", "undo", "undo note", "undo wall",
+        "hide guesses", "restart steps", "yes", "no",
+    )
 
     private val FIXED = listOf(
         "scan", "design", "install",
         "find pipes and cables", "what's in this wall", "help",
         "socket", "switch", "wall light", "fuse box", "sink", "toilet", "shower", "radiator",
         "no pipes in this wall", "no cables in this wall", "no pipes in this area", "no cables in this area", "mark a clear area",
-        "undo", "undo note", "show guesses", "hide guesses", "use uk rules", "use eu rules",
-        "fill this wall", "move left", "move right", "raise", "lower", "delete this", "clear layout",
-        "trace water pipe", "trace power cable", "clear services",
-        "next step", "previous step", "restart steps",
-        "draw walls", "stop drawing", "close room", "undo wall", "clear drawn walls",
+        "show guesses", "use uk rules", "use eu rules",
+        "fill this wall", "move left", "move right", "raise", "lower",
+        "trace water pipe", "trace power cable",
+        "next step", "previous step",
+        "draw walls", "stop drawing", "close room",
         "bring panels here", "follow me", "stay",
     )
 
@@ -49,8 +58,10 @@ object ClaudeCommands {
         - Placing a unit needs a tap: "add <unit>" only picks it, so tell the user to tap the wall where it goes.
         - Marking a fitting ("socket", "sink", ...) picks the tool; the user then taps where it is on the wall.
         - Never say a wall or a spot is safe to drill. Guessed zones are guesses; an empty wall does not mean there is nothing in it.
-          Plumb asks the user to confirm before clearing a whole wall; do not send "yes" for them unless they clearly said yes now.
-        - Send "yes" or "no" only to answer a question Plumb just asked (see the context).
+          A whole-wall note ("no cables in this wall") makes Plumb ask the user to confirm; do not say it is done.
+        - Deleting, undoing, clearing or hiding guesses is not in the list on purpose. If the user wants that, tell them the exact
+          words to say: "clear layout", "clear services", "clear drawn walls", "delete this", "undo", "undo wall", "hide guesses",
+          "restart steps".
         - Do not invent measurements or what is behind the wall.
         - If the user only asks a question, answer briefly from the context, with a command such as "what's in this wall" if it helps.
     """.trimIndent()
@@ -65,7 +76,6 @@ object ClaudeCommands {
         if (state.wallTool) appendLine("Drawing walls by hand is on.")
         state.fixtureTool?.let { appendLine("Marking tool: ${it.label}.") }
         if (state.assistant.step != SurveyStep.OFF) appendLine("Guided survey step: ${state.assistant.step.name.lowercase().replace('_', ' ')}.")
-        state.assistant.pendingWallClear?.let { appendLine("Plumb just asked the user to confirm clearing a whole wall (yes or no).") }
         if (state.mode == Mode.INSTALL && state.plan.steps.isNotEmpty()) appendLine("Install step ${state.currentStep + 1} of ${state.plan.steps.size}.")
         appendLine("Units in the catalog: ${state.catalog.joinToString { it.name }}.")
         val recent = state.assistant.transcript.dropLast(1).takeLast(4)
@@ -91,14 +101,15 @@ object ClaudeCommands {
         "additionalProperties" to false,
     )
 
-    /** Keeps only allowed commands, in order, at most [MAX_COMMANDS]; drops "yes" unless Plumb asked. */
+    /** Keeps only allowed commands, in order, at most [MAX_COMMANDS]. */
     fun sanitise(state: PlumbUiState, raw: List<String>): List<String> {
         val allowed = commands(state).toSet()
-        return raw.map { it.trim().lowercase() }
-            .filter { it in allowed }
-            .filter { it != "yes" || state.assistant.pendingWallClear != null }
-            .take(MAX_COMMANDS)
+        return raw.map { it.trim().lowercase() }.filter { it in allowed }.take(MAX_COMMANDS)
     }
+
+    /** What the answer was about: if any of this changes while Claude thinks, the answer is dropped. */
+    fun situation(state: PlumbUiState): String =
+        listOf(state.mode.name, state.selectedWallId, state.selectedUnitId, state.assistant.step.name).joinToString("|")
 }
 
 /** What Claude made of one utterance. [error] is set when the call failed. */

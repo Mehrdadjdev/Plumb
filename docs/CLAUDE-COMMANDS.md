@@ -21,11 +21,17 @@ Speech-to-text is a separate choice, not made yet; until then, type or inject se
 
 - **One place for the rules.** Claude can only send commands from a fixed list (an `enum` in a
   strict tool schema, checked again in the app). It can't do anything the panel buttons can't.
-- **Safety stays.** A whole-wall "no cables" still waits for the user's own "yes": the app drops a
-  "yes" from Claude unless Plumb has just asked. The system prompt also forbids calling a wall safe.
+- **Safety stays.** A whole-wall "no cables" still waits for the user's own "yes", and nothing
+  after it runs until they answer. Claude can't send "yes" or "no" at all. The system prompt also
+  forbids calling a wall safe.
+- **No destructive commands from a guess.** Deleting, undoing, clearing and hiding guesses
+  (`clear layout`, `clear services`, `clear drawn walls`, `delete this`, `undo`, `undo note`,
+  `undo wall`, `hide guesses`, `restart steps`) are not on Claude's list. Claude tells the user the
+  exact words instead, and the rules act on them when the user says them.
 - **Fast path first.** Known phrases never leave the headset; only unknown ones go to Claude.
 - **Stale answers are ignored.** If the user says something else while Claude is thinking, the late
-  answer is dropped.
+  answer is dropped. If they tap another wall or unit, or change mode or survey step, it is dropped
+  with "You moved on while I was thinking…", so a command never lands on the wrong thing.
 
 ## Set it up (personal testing)
 
@@ -34,7 +40,8 @@ Speech-to-text is a separate choice, not made yet; until then, type or inject se
    ```
    anthropic.apiKey=sk-ant-...
    ```
-   or build with `ANTHROPIC_API_KEY=sk-ant-... ./gradlew assembleDebug`.
+   or build with `ANTHROPIC_API_KEY=sk-ant-... ./gradlew assembleDebug`. Only debug builds read
+   it; release builds always get an empty key.
 3. Install and launch. The Assistant card header reads "Assistant · understands free speech
    (Claude)". Without a key the app is unchanged (rules only, no network).
 
@@ -72,6 +79,10 @@ lines. No images, room geometry, positions, location or account data.
 - On the emulator with a deliberately invalid key: the SDK sent the request and the API answered
   401 within a second; the card showed the error and nothing ran
   (`research/plumb/claude-commands/01-fake-key-401.png`). Without a key the app stays rules-only.
+  This proves the SDK starts on Android, reaches the network and reports errors. It does **not**
+  prove the request body: the key is checked before the body, so the strict tool schema, the
+  fallbacks beta, the effort setting and reading a successful answer are untested. The first real
+  call may return a 400 that needs a fix.
 - Not yet run with a real key: answer quality and latency are untested.
 
 ## Code

@@ -145,5 +145,8 @@ official rules, real-headset testing and the final video edit.
 - Anthropic Java SDK 3.24.0 on Android: compiles, and on the emulator with an invalid key it sent the
   request and handled the 401 (screenshot in `research/plumb/claude-commands/`). No real key yet.
 - Debug-only `dev.plumb.app.debug.SAY` broadcast + `scripts/say.sh` to test without a microphone.
-- 99 tests.
+- Review fixes: destructive commands and yes/no removed from Claude's list; answers dropped when
+  the selection/mode changed meanwhile; commands stop at a whole-wall question; key only in debug.
+  The 401 test does not exercise the request body (auth runs first).
+- 101 tests.
 

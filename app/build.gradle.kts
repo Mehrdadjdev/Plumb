@@ -24,15 +24,19 @@ android {
         // ANTHROPIC_API_KEY environment variable at build time, and is never committed. Without
         // one the assistant stays rule-based. Debug/personal builds only: a key inside an APK can
         // be extracted, so a shared build must call a server that holds the key instead.
-        val localProps = Properties().apply {
-            rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
-        }
-        val claudeKey = localProps.getProperty("anthropic.apiKey") ?: System.getenv("ANTHROPIC_API_KEY") ?: ""
-        buildConfigField("String", "ANTHROPIC_API_KEY", "\"" + claudeKey.replace("\"", "") + "\"")
         buildConfigField("String", "CLAUDE_MODEL", "\"claude-opus-5-6\"")
+        buildConfigField("String", "ANTHROPIC_API_KEY", "\"\"")
     }
 
     buildTypes {
+        debug {
+            // Debug builds only; release always has an empty key.
+            val localProps = Properties().apply {
+                rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+            }
+            val claudeKey = localProps.getProperty("anthropic.apiKey") ?: System.getenv("ANTHROPIC_API_KEY") ?: ""
+            buildConfigField("String", "ANTHROPIC_API_KEY", "\"" + claudeKey.replace("\"", "") + "\"")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -51,9 +55,6 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-    }
-    packaging {
-        resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/INDEX.LIST", "META-INF/*.kotlin_module")
     }
 }
 
