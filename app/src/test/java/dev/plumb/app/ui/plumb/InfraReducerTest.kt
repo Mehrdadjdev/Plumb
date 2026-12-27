@@ -55,6 +55,27 @@ class InfraReducerTest {
     }
 
     @Test
+    fun drillWarningsFollowFittingsAndNotesImmediately() {
+        // Cabinet first, fitting second: the warning must appear without any further event.
+        val hung = start.then(
+            PlumbEvent.RoomUpdated(room), PlumbEvent.PickItem("wall60"),
+            PlumbEvent.TapWall("back", Vec3(0f, 1.9f, -3f)),
+            PlumbEvent.PickFixture(FixtureKind.SWITCH),
+            PlumbEvent.TapWall("back", Vec3(-0.25f, 1.05f, -3f)),
+        )
+        val unit = hung.units.single()
+        assertTrue(hung.conflictsFor(unit.id).any { it is Conflict.InGuessedZone })
+        assertTrue(hung.plan.drills.any { it.suspicious })
+        // Then "no cables in this wall": the warning must go at once.
+        val cleared = reduce(hung, PlumbEvent.DeclareWallClear(setOf(ServiceKind.POWER), "back"))
+        assertTrue(cleared.conflictsFor(unit.id).none { it is Conflict.InGuessedZone })
+        assertTrue(cleared.plan.drills.none { it.suspicious })
+        // Undoing the fitting is just as immediate.
+        val undone = reduce(hung, PlumbEvent.RemoveLastFixture)
+        assertTrue(undone.conflictsFor(unit.id).none { it is Conflict.InGuessedZone })
+    }
+
+    @Test
     fun sayingTheWallHasNoCablesRemovesTheGuessesButKeepsTracedOnes() {
         val s = start.then(
             PlumbEvent.RoomUpdated(room), PlumbEvent.PickFixture(FixtureKind.SWITCH),

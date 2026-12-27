@@ -192,7 +192,8 @@ private fun reduceCore(state: PlumbUiState, event: PlumbEvent): PlumbUiState = w
     PlumbEvent.BringPanels -> state.copy(panelRecall = state.panelRecall + 1)
 
     is PlumbEvent.PickFixture, PlumbEvent.RemoveLastFixture, is PlumbEvent.MarkClear, is PlumbEvent.DeclareWallClear,
-    PlumbEvent.ClearInfrastructure, is PlumbEvent.SetZoneRules, is PlumbEvent.ShowGuesses -> reduceInfra(state, event) ?: state
+    // Full derive, not just the zones: drill warnings and conflicts must follow every fitting or note at once.
+    PlumbEvent.ClearInfrastructure, is PlumbEvent.SetZoneRules, is PlumbEvent.ShowGuesses -> reduceInfra(state, event)?.let(::derive) ?: state
 
     PlumbEvent.ClearServices -> derive(state.copy(services = emptyList(), parkedServices = emptyList(), pendingServiceStart = null, message = "Hidden services cleared."))
 
@@ -230,7 +231,7 @@ private fun reduceCore(state: PlumbUiState, event: PlumbEvent): PlumbUiState = w
 
 private fun tapWall(state: PlumbUiState, event: PlumbEvent.TapWall): PlumbUiState {
     val wall = state.room.surface(event.wallId) ?: return state
-    tapInfra(state, wall, event.hit)?.let { return it }
+    tapInfra(state, wall, event.hit)?.let { return derive(it) }
     state.serviceTool?.takeIf { state.mode == Mode.DESIGN }?.let { return traceService(state, wall, it, event.hit) }
     val item = state.selectedItem
     if (state.mode != Mode.DESIGN || item == null) {
