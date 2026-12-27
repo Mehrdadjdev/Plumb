@@ -1,0 +1,74 @@
+# How Plumb was built: agent log
+
+Plumb was built in one overnight session (26–27 Dec 2026) by an AI coding agent working on
+its own, driving the PICO toolchain end to end. A person set the goal ("a headset overlay
+for installers: mark points and place things on real walls") and left. This log records
+what the agent did, which tools it used, and which problems it found and fixed itself.
+It's here for the "Agentic Work / Workflow" judging and to explain the AI usage the
+submission rules ask for.
+
+## Loop
+
+Every feature went through the same loop, with no human in it:
+
+1. **Probe** the platform when the answer wasn't in the docs (a throwaway app that logs
+   what the SDK actually returns).
+2. **Write the rule as SDK-free Kotlin plus a unit test** (geometry, layout, conflicts,
+   install planning, reducer).
+3. **Build and install** with Gradle and `pico-cli app install / launch`.
+4. **Drive the app** on the PICO emulator with `pico-cli emulator input tap`, using the
+   controller and eye-hand sources.
+5. **Look**: `pico-cli capture screenshot`, then the agent reads the image itself and
+   compares it with what it meant to build.
+6. **Check** with the PICO app validator and the accessibility project/runtime audits.
+7. Fix what the screenshot or check showed and loop again.
+
+`tools/demo-flow.sh` is that loop made repeatable: it clears saved data, launches, taps
+through Scan → Design → services → Install and saves numbered screenshots.
+
+## Timeline (approximate)
+
+| Step | What the agent did |
+|---|---|
+| Setup | Installed and checked the PICO CLI, SDK and emulator from the official setup guide (next to an existing Android Studio); verified with a solar-system smoke app |
+| Research | Read the competition site, compared the idea with the judging criteria, wrote a strategy note |
+| Probe | Built a probe app that logs every semantic plane in the emulator room (57 planes: walls, floor, ceiling, doors, windows, furniture), with sizes, positions and orientations |
+| Core | Wall frames from planes, tap-to-wall hit conversion, cabinet catalog, snapping, flush placement, door/window conflicts, install planner (level lines, drill points, steps), two SpatialUI windows |
+| Fixes from screenshots | Panels faced away from the user (yaw sign differs from the assumption), so changed to near-zero yaw. Placed units overlapped, so added auto-slide. Amber hazard crosses blended into the yellow cable, so switched to a red cross with an amber frame |
+| Checks | Validator flagged a missing `domain/model` layer and fixed colors, so it split the models and moved to theme roles. The runtime a11y audit failed on a conditional component, so it switched to scenario audits (launch, unit selected) |
+| Robustness | Found from logs that the room was re-emitted ~8× in 40 s because plane order varied; sorted surfaces and deduplicated (2 emits). A brief tracking drop could wipe the layout, so walls in use are now pinned. Tested the permission path from a fresh install (deny → retry → allow) |
+| Features | Hidden pipes/cables with drill clearance (BIM-lite), collisions with real furniture and other walls, save/restore, auto-fill that works around services, sound cues |
+| Video | Recorded a full raw walkthrough with `pico-cli capture record` |
+
+## Problems the agent caught on its own
+
+- **Emulator input timing**: eye-hand taps landed on the *previous* gaze target with a
+  short pinch on panels; a 900 ms hold fixed that. On 3D walls the long pinch never fired
+  (temporary logging showed the wall was targeted but no tap came), and a controlled test
+  with short pinches at different points showed each landing on the previous point. It
+  recorded eye-hand on walls as unverified and told judges to use the controller.
+- **Real-geometry replay**: to test a wall with a window that taps couldn't reach, it
+  turned the recorded emulator surfaces into a unit test. That exposed a false "runs into
+  another wall" at the niche corner, where neighbouring planes overlap by ~2 cm. It gave
+  wall checks their own 3 cm tolerance.
+- **Auto-fill result looked wrong** (no base cabinets). The agent logged every detected
+  surface, found the emulator's sideboard fills the space under that wall, and confirmed
+  the result was right instead of "fixing" it.
+- **README promise vs behaviour**: the testing steps would have traced a cable along the
+  wall-cabinet fixing line and then asked for auto-fill, which would place nothing. The
+  agent caught it by running the README steps on the emulator and made auto-fill move
+  the wall row to clear the cable.
+- **Mode switch left a tool armed**: after Install → Design, wall taps still traced
+  pipes. Seen in a screenshot, fixed, regression test added.
+
+## Numbers at the end of the night
+
+- 33 unit tests, all passing, including a replay of the emulator room's real geometry.
+- PICO app validator: all build checks pass.
+- Accessibility: project audit 0 errors / 0 warnings; runtime audits 0 errors.
+- No crash in any emulator run.
+
+## What a person still has to do
+
+Product name, account and portal registration, the GitHub repository, reading the
+official rules, real-headset testing and the final video edit.

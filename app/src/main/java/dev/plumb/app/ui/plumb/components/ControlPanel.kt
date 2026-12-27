@@ -1,0 +1,178 @@
+package dev.plumb.app.ui.plumb.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.pico.spatial.ui.design.Button
+import com.pico.spatial.ui.design.ButtonDefaults
+import com.pico.spatial.ui.design.PicoTheme
+import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.design.ToggleButton
+import com.pico.spatial.ui.foundation.material.backgroundMaterial
+import com.pico.spatial.ui.platform.Material
+import dev.plumb.app.data.room.ScanStatus
+import dev.plumb.app.domain.install.InstallPlanner.cm
+import dev.plumb.app.domain.model.ServiceKind
+import dev.plumb.app.domain.model.SurfaceKind
+import dev.plumb.app.ui.plumb.Mode
+import dev.plumb.app.ui.plumb.PlumbEvent
+import dev.plumb.app.ui.plumb.PlumbUiState
+
+internal val CONTROL_PANEL_WIDTH = 600.dp
+internal val CONTROL_PANEL_HEIGHT = 760.dp
+
+/** Main window: mode switcher and the tools for the current mode. Stateless. */
+@Composable
+internal fun ControlPanel(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit, onRequestPermission: () -> Unit) {
+    val colors = PicoTheme.colorScheme
+    val type = PicoTheme.typography
+    Column(
+        modifier = Modifier.size(CONTROL_PANEL_WIDTH, CONTROL_PANEL_HEIGHT)
+            .clip(RoundedCornerShape(32.dp))
+            .backgroundMaterial(enable = true, style = Material.Regular)
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Plumb", style = type.titleLarge, color = colors.labelPrimary)
+        Text("Plan, mark and install on your real walls.", style = type.bodySmall, color = colors.labelSecondary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Mode.entries.forEach { m ->
+                ToggleButton(
+                    checked = state.mode == m,
+                    onCheckedChange = { onEvent(PlumbEvent.SetMode(m)) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(m.label) }
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            when (state.mode) {
+                Mode.SCAN -> ScanSection(state, onRequestPermission)
+                Mode.DESIGN -> DesignSection(state, onEvent)
+                Mode.INSTALL -> InstallSection(state, onEvent)
+            }
+        }
+        Text(state.message, style = type.bodyMediumMultiline, color = colors.labelPrimary)
+    }
+}
+
+@Composable
+private fun ScanSection(state: PlumbUiState, onRequestPermission: () -> Unit) {
+    val colors = PicoTheme.colorScheme
+    val type = PicoTheme.typography
+    if (state.scanStatus == ScanStatus.NEEDS_PERMISSION) {
+        Text("Plumb needs Spatial Data access to find walls, doors and windows. Nothing leaves the headset.", style = type.bodyMediumMultiline, color = colors.labelSecondary)
+        Button(onClick = onRequestPermission, size = ButtonDefaults.Regular) { Text("Allow spatial data") }
+        return
+    }
+    val room = state.room
+    Stat("Walls", room.walls.size.toString())
+    Stat("Doors · Windows", "${room.count(SurfaceKind.DOOR)} · ${room.count(SurfaceKind.WINDOW)}")
+    Stat("Furniture surfaces", room.count(SurfaceKind.FURNITURE).toString())
+    state.selectedWall?.let { w ->
+        Stat("Selected wall", "${cm(w.width)} × ${cm(w.height)} cm")
+        Stat("Openings kept clear", room.openingsOn(w).size.toString())
+    } ?: Text("Tap a highlighted wall to select it.", style = type.bodyMediumMultiline, color = colors.labelSecondary)
+}
+
+@Composable
+private fun DesignSection(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit) {
+    val colors = PicoTheme.colorScheme
+    val type = PicoTheme.typography
+    Text("Catalog", style = type.labelMedium, color = colors.labelTertiary)
+    state.catalog.chunked(2).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { item ->
+                ToggleButton(
+                    checked = state.selectedItemId == item.id,
+                    onCheckedChange = { onEvent(PlumbEvent.PickItem(item.id)) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(item.name) }
+            }
+        }
+    }
+    Text("In the wall", style = type.labelMedium, color = colors.labelTertiary)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ServiceKind.entries.forEach { kind ->
+            ToggleButton(
+                checked = state.serviceTool == kind,
+                onCheckedChange = { onEvent(PlumbEvent.PickService(kind)) },
+                modifier = Modifier.weight(1f),
+            ) { Text("Trace ${kind.label.lowercase()}") }
+        }
+    }
+    val u = state.selectedUnit
+    if (state.serviceTool != null) {
+        Text(
+            "${state.services.size} traced. Tap two points on the wall: start, then end. Fixing holes closer than ${cm(dev.plumb.app.domain.install.InstallPlanner.SERVICE_CLEARANCE_M)} cm get flagged.",
+            style = type.bodyMediumMultiline, color = colors.labelSecondary,
+        )
+        Button(onClick = { onEvent(PlumbEvent.ClearServices) }, enabled = state.services.isNotEmpty(), size = ButtonDefaults.Regular) { Text("Clear traced services") }
+    } else if (u == null) {
+        Text("Tap a wall to place the selected unit. Tap a unit to edit it.", style = type.bodyMediumMultiline, color = colors.labelSecondary)
+    } else {
+        Text("${u.item.name} · bottom ${cm(u.bottom)} cm", style = type.titleMedium, color = colors.labelPrimary)
+        state.conflictsFor(u.id).forEach { Text("⚠ " + it.message, style = type.bodyMedium, color = colors.labelPrimary) }
+        Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onEvent(PlumbEvent.Nudge(-0.05f)) }, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("◀ 5 cm") }
+            Button(onClick = { onEvent(PlumbEvent.Nudge(0.05f)) }, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("5 cm ▶") }
+        }
+        Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onEvent(PlumbEvent.Raise(0.05f)) }, enabled = u.item.mount != dev.plumb.app.domain.layout.Mount.FLOOR, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Up 5 cm") }
+            Button(onClick = { onEvent(PlumbEvent.Raise(-0.05f)) }, enabled = u.item.mount != dev.plumb.app.domain.layout.Mount.FLOOR, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Down 5 cm") }
+            Button(onClick = { onEvent(PlumbEvent.DeleteSelected) }, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Delete") }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { onEvent(PlumbEvent.AutoFillWall) }, enabled = state.selectedWall != null, size = ButtonDefaults.Regular) { Text("Auto-fill this wall") }
+        Button(onClick = { onEvent(PlumbEvent.ClearLayout) }, enabled = state.units.isNotEmpty(), size = ButtonDefaults.Regular) { Text("Clear layout") }
+    }
+}
+
+@Composable
+private fun InstallSection(state: PlumbUiState, onEvent: (PlumbEvent) -> Unit) {
+    val colors = PicoTheme.colorScheme
+    val type = PicoTheme.typography
+    val steps = state.plan.steps
+    if (steps.isEmpty()) {
+        Text("No units yet. Design a layout first.", style = type.bodyMediumMultiline, color = colors.labelSecondary)
+        return
+    }
+    Text("Step ${state.currentStep + 1} of ${steps.size} · ${state.doneSteps.size} done", style = type.labelMedium, color = colors.labelTertiary)
+    steps.forEach { s ->
+        val done = s.index in state.doneSteps
+        ToggleButton(
+            checked = s.index == state.currentStep,
+            onCheckedChange = { onEvent(PlumbEvent.GoToStep(s.index)) },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text((if (done) "✓ " else "${s.index + 1}. ") + s.title) }
+    }
+    steps.getOrNull(state.currentStep)?.let { Text(it.detail, style = type.bodyMediumMultiline, color = colors.labelSecondary) }
+    Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { onEvent(PlumbEvent.CompleteStep) }, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Mark step done") }
+        Button(onClick = { onEvent(PlumbEvent.ResetSteps) }, size = ButtonDefaults.Regular, modifier = Modifier.weight(1f)) { Text("Restart") }
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String) {
+    val colors = PicoTheme.colorScheme
+    val type = PicoTheme.typography
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text(label, style = type.bodyMedium, color = colors.labelSecondary)
+        Text(value, style = type.bodyMedium, color = colors.labelPrimary)
+    }
+}

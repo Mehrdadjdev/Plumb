@@ -1,0 +1,85 @@
+{
+  "contractVersion": 1,
+  "packageName": "dev.plumb.app",
+  "components": [
+    {
+      "contractId": "entity:6c78456c41c03bea",
+      "semanticAnchor": "6c78456c41c03bea",
+      "kind": "entity",
+      "source": {
+        "file": "app/src/main/java/dev/plumb/app/ui/plumb/PlumbScreen.kt",
+        "line": 154,
+        "endLine": 154,
+        "symbol": "PlumbScreen"
+      },
+      "semanticId": "plumb.control_panel",
+      "label": "Plumb controls",
+      "runtimeSelector": {
+        "semanticId": "plumb.control_panel"
+      },
+      "stateSources": [
+        "value"
+      ],
+      "actions": [],
+      "binding": {
+        "kind": "spatial",
+        "ownerExpression": "control",
+        "sdkComponentDeclaration": true,
+        "sdkActionRegistration": true
+      }
+    },
+    {
+      "contractId": "entity:bf2a51e3b0e82339",
+      "semanticAnchor": "bf2a51e3b0e82339",
+      "kind": "entity",
+      "source": {
+        "file": "app/src/main/java/dev/plumb/app/ui/plumb/PlumbScreen.kt",
+        "line": 164,
+        "endLine": 164,
+        "symbol": "PlumbScreen"
+      },
+      "semanticId": "plumb.plan_panel",
+      "label": "Floor plan and materials",
+      "runtimeSelector": {
+        "semanticId": "plumb.plan_panel"
+      },
+      "stateSources": [
+        "value"
+      ],
+      "actions": [],
+      "binding": {
+        "kind": "spatial",
+        "ownerExpression": "plan",
+        "sdkComponentDeclaration": true,
+        "sdkActionRegistration": true
+      }
+    },
+    {
+      "contractId": "entity:a64854a816cc75c9",
+      "semanticAnchor": "a64854a816cc75c9",
+      "kind": "entity",
+      "source": {
+        "file": "app/src/main/java/dev/plumb/app/ui/plumb/PlumbScreen.kt",
+        "line": 176,
+        "endLine": 176,
+        "symbol": "PlumbScreen"
+      },
+      "semanticId": "plumb.dimension_label",
+      "label": "Selected unit dimensions",
+      "runtimeSelector": {
+        "semanticId": "plumb.dimension_label"
+      },
+      "stateSources": [
+        "value"
+      ],
+      "actions": [],
+      "binding": {
+        "kind": "spatial",
+        "ownerExpression": "tag",
+        "sdkComponentDeclaration": true,
+        "sdkActionRegistration": true
+      }
+    }
+  ],
+  "unresolved": []
+}
